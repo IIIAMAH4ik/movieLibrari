@@ -1,112 +1,56 @@
-import { useCallback,useEffect,useState } from 'react'
-import { BarChart3,LibraryBig,Bookmark,Heart,UsersRound,GitCompareArrows,Settings,Plus,Search,LogIn,LogOut,Menu,X,ChevronLeft,ChevronDown,Film,ShieldCheck,UserRound,ExternalLink,Info } from 'lucide-react'
-import type { Session } from '@supabase/supabase-js'
-import { Avatar,Compare,Dashboard,EntryEditor,Library,Modal,People,ReadEntry,stats } from './components'
-import { demoEntries,demoProfile,sampleEntries,samplePeople } from './demo'
-import { fetchEntries,fetchProfile,fetchProfiles,hasTmdb,removeEntry,saveEntry,supabase,superConfigured,updateProfile } from './db'
-import type { Entry,EntryFields,Media,Page,Profile,Status } from './types'
-import { formatRating } from './types'
-const nav:{id:Page,label:string,icon:typeof Film}[]=[
- {id:'dashboard',label:'Обзор',icon:BarChart3},{id:'library',label:'Медиатека',icon:LibraryBig},{id:'planned',label:'Хочу посмотреть',icon:Bookmark},{id:'favorites',label:'Избранное',icon:Heart},{id:'people',label:'Пользователи',icon:UsersRound},{id:'compare',label:'Сравнение',icon:GitCompareArrows},{id:'settings',label:'Настройки',icon:Settings}
-]
-function stored<T,>(key:string,fallback:T):T{try{const s=localStorage.getItem(key);return s?JSON.parse(s):fallback}catch{return fallback}}
-function errorText(e:any){return e?.message||'Произошла ошибка. Попробуйте ещё раз.'}
-function Auth({close,onMessage}:{close:()=>void,onMessage:(s:string)=>void}){
- const [mode,setMode]=useState<'login'|'register'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
- async function submit(e:React.FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);setError('');try{if(mode==='register'){const {data,error}=await supabase.auth.signUp({email,password,options:{data:{display_name:name.trim()},emailRedirectTo:window.location.origin+window.location.pathname}});if(error)throw error;onMessage(data.session?'Аккаунт создан':'Проверь почту и подтверди регистрацию.');close()}else{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)throw error;onMessage('Ты вошёл в аккаунт.');close()}}catch(e){setError(errorText(e))}finally{setBusy(false)}}
- return <Modal title={mode==='login'?'Вход в CineStats':'Создать аккаунт'} onClose={close}>{!supabase?<><p className="notice">Для входа нужно подключить Supabase. Сейчас доступна локальная демонстрационная версия. Инструкция находится в README проекта.</p><button className="primary full" onClick={close}>Продолжить демо</button></>:<><div className="segmented auth-switch"><button className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Вход</button><button className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('')}}>Регистрация</button></div><form className="form-grid" onSubmit={submit}>{mode==='register'&&<label>Имя<input required autoComplete="nickname" value={name} onChange={e=>setName(e.target.value)} maxLength={60}/></label>}<label>Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Пароль<input required minLength={6} type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p role="alert" className="error">{error}</p>}<button className="primary full" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</button></form></>}</Modal>
-}
-function SettingsPage({profile,authenticated,onSave,onAuth,onLogout,onReset}:{profile:Profile,authenticated:boolean,onSave:(p:Profile)=>Promise<void>,onAuth:()=>void,onLogout:()=>void,onReset:()=>void}){
- const [draft,setDraft]=useState(profile),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ok,setOk]=useState('')
- useEffect(()=>setDraft(profile),[profile])
- async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');setOk('');try{await onSave({...draft,username:draft.username.toLowerCase()});setOk('Изменения сохранены.')}catch(e){setError(errorText(e))}finally{setBusy(false)}}
- return <><div className="page-heading"><div><h1>Настройки</h1><p>Управление профилем и приватностью.</p></div></div><div className="settings-grid"><section className="panel"><div className="panel-head"><h2>Профиль</h2><Avatar profile={profile} size={48}/></div><form className="form-grid" onSubmit={submit}><label>Имя<input required maxLength={60} value={draft.display_name} onChange={e=>setDraft(p=>({...p,display_name:e.target.value}))}/></label><label>Никнейм<input required pattern="[a-z0-9_]{3,30}" title="3–30 латинских букв, цифр или подчёркиваний" value={draft.username} onChange={e=>setDraft(p=>({...p,username:e.target.value.toLowerCase()}))}/></label><label>О себе<textarea rows={3} maxLength={500} value={draft.bio} onChange={e=>setDraft(p=>({...p,bio:e.target.value}))}/></label><label className="check-row"><input type="checkbox" checked={draft.is_public} onChange={e=>setDraft(p=>({...p,is_public:e.target.checked}))}/> Публичный профиль и медиатека</label><p className="muted small">Если снять галочку, другие пользователи не увидят профиль, коллекцию и оценки.</p>{error&&<p className="error">{error}</p>}{ok&&<p className="success">{ok}</p>}<button className="primary" disabled={busy}>{busy?'Сохранение…':'Сохранить изменения'}</button></form></section><section className="panel account"><div className="panel-head"><h2>Аккаунт</h2><ShieldCheck size={22}/></div><p>{authenticated?'Ты вошёл в свой аккаунт. Данные хранятся в облаке.':'Сейчас ты в локальном деморежиме. Изменения хранятся в этом браузере и не являются общедоступными.'}</p><button className="secondary" onClick={authenticated?onLogout:onAuth}>{authenticated?<LogOut size={17}/>:<LogIn size={17}/>} {authenticated?'Выйти':'Войти / зарегистрироваться'}</button><div className="settings-status"><span>Supabase</span><b className={superConfigured?'success':'muted'}>{superConfigured?'Подключён':'Не подключён'}</b></div><div className="settings-status"><span>TMDB</span><b className={hasTmdb?'success':'muted'}>{hasTmdb?'Подключён':'Не подключён'}</b></div>{!authenticated&&<button className="danger" onClick={onReset}>Сбросить демоданные</button>}<div className="tmdb-credit">Информация и изображения могут предоставляться TMDB. Этот проект не одобрен и не сертифицирован TMDB.</div></section></div></>
-}
-export default function App(){
- const [page,setPage]=useState<Page>('dashboard'),[mobile,setMobile]=useState(false),[session,setSession]=useState<Session|null>(null),[authReady,setAuthReady]=useState(!supabase)
- const [guestEntries,setGuestEntries]=useState<Entry[]>(()=>stored('cinestats-demo-entries-v1',demoEntries)),[guestProfile,setGuestProfile]=useState<Profile>(()=>stored('cinestats-demo-profile-v1',demoProfile))
- const [cloudEntries,setCloudEntries]=useState<Entry[]>([]),[cloudProfile,setCloudProfile]=useState<Profile|null>(null),[cloudPeople,setCloudPeople]=useState<Profile[]>([])
- const [loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[globalError,setGlobalError]=useState('')
- const [auth,setAuth]=useState(false),[edit,setEdit]=useState<Entry|null|undefined>(undefined),[read,setRead]=useState<Entry|null>(null),[reset,setReset]=useState(false)
- const [selected,setSelected]=useState<Profile|null>(null),[otherEntries,setOtherEntries]=useState<Entry[]>([]),[other,setOther]=useState<Profile|null>(null),[compareEntries,setCompareEntries]=useState<Entry[]>([]),[otherBusy,setOtherBusy]=useState(false)
- const authenticated=Boolean(session),me=authenticated?(cloudProfile??{id:session!.user.id,username:'user',display_name:'Мой профиль',bio:'',is_public:false}):guestProfile
- const entries=authenticated?cloudEntries:guestEntries
- const profiles=authenticated?cloudPeople:samplePeople
- const [defaultStatus,setDefaultStatus]=useState<Status>('watched')
- const closeEdit=useCallback(()=>setEdit(undefined),[]),closeAuth=useCallback(()=>setAuth(false),[]),closeRead=useCallback(()=>setRead(null),[])
- useEffect(()=>{if(!supabase)return;supabase.auth.getSession().then(({data})=>{setSession(data.session);setAuthReady(true)});const {data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>{setSession(s);setAuthReady(true)});return()=>subscription.unsubscribe()},[])
- useEffect(()=>{localStorage.setItem('cinestats-demo-entries-v1',JSON.stringify(guestEntries))},[guestEntries])
- useEffect(()=>{localStorage.setItem('cinestats-demo-profile-v1',JSON.stringify(guestProfile))},[guestProfile])
- useEffect(()=>{setSelected(null);setOther(null);setOtherEntries([]);setCompareEntries([]);setEdit(undefined);setRead(null);if(!session?.user.id){setCloudEntries([]);setCloudProfile(null);setCloudPeople([]);setLoading(false);return}let cancelled=false;setLoading(true);setGlobalError('');Promise.all([fetchEntries(session.user.id),fetchProfile(session.user.id),fetchProfiles()]).then(([e,p,people])=>{if(cancelled)return;if(!p)throw new Error('Профиль не найден. Проверьте, выполнен ли SQL-скрипт.');setCloudEntries(e);setCloudProfile(p);setCloudPeople(people)}).catch(e=>{if(!cancelled)setGlobalError(errorText(e))}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[session?.user.id])
- useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),4300);return()=>clearTimeout(t)},[notice])
- function navigate(p:Page){setPage(p);setMobile(false);setSelected(null);window.scrollTo({top:0,behavior:'instant'});if(p==='people'&&authenticated)fetchProfiles().then(setCloudPeople).catch(e=>setGlobalError(errorText(e)))}
- function openAdd(){setDefaultStatus(page==='planned'?'planned':'watched');setEdit(null)}
- async function save(media:Media,fields:EntryFields){
-   if(authenticated){const e=await saveEntry(me.id,media,fields);setCloudEntries(prev=>[e,...prev.filter(p=>p.id!==e.id)])}
-   else {const prev=guestEntries.find(e=>e.media.catalog_key===media.catalog_key);const e:Entry={...fields,id:prev?.id??crypto.randomUUID(),media_id:media.id,user_id:me.id,media,updated_at:new Date().toISOString()};setGuestEntries(old=>[e,...old.filter(p=>p.media.catalog_key!==media.catalog_key)])}
-   setNotice('Сохранено в медиатеке.')
- }
- async function del(id:string){if(authenticated){await removeEntry(id);setCloudEntries(prev=>prev.filter(e=>e.id!==id))}else setGuestEntries(prev=>prev.filter(e=>e.id!==id));setNotice('Удалено из медиатеки.')}
- async function openPerson(p:Profile){setSelected(p);setOtherEntries([]);setOtherBusy(true);setGlobalError('');try{setOtherEntries(authenticated?await fetchEntries(p.id):sampleEntries(p.id))}catch(e){setGlobalError(errorText(e))}finally{setOtherBusy(false)}}
- async function chooseCompare(p:Profile){setPage('compare');setSelected(null);setOther(p);setCompareEntries([]);setOtherBusy(true);setGlobalError('');try{setCompareEntries(authenticated?await fetchEntries(p.id):sampleEntries(p.id))}catch(e){setGlobalError(errorText(e))}finally{setOtherBusy(false)}}
- async function saveProfile(p:Profile){if(authenticated){const saved=await updateProfile(p);setCloudProfile(saved);setCloudPeople(prev=>[saved,...prev.filter(x=>x.id!==saved.id)])}else setGuestProfile(p)}
- async function logout(){try{const {error}=await supabase!.auth.signOut();if(error)throw error;setNotice('Ты вышел из аккаунта.')}catch(e){setGlobalError(errorText(e))}}
- if (superConfigured && !authReady) {
-  return <div className="loading">Загрузка...</div>
+
+
+
+    
+  
+          <footer>
+            CineStats <span>·</span> Личный киноархив
+          </footer>
+        </main>
+      </div>
+      {auth && <Auth close={closeAuth} onMessage={setNotice} />}
+      {edit !== undefined && (
+        <EntryEditor
+          key={edit?.id || 'new'}
+          initial={edit ?? undefined}
+          defaultStatus={defaultStatus}
+          onClose={closeEdit}
+          onSave={save}
+          onDelete={del}
+          existing={entries}
+        />
+      )}
+      {read && <ReadEntry entry={read} onClose={closeRead} />}
+      {reset && (
+        <Modal title="Сбросить демоданные?" onClose={() => setReset(false)}>
+          <p>Все изменения локальной демонстрационной коллекции будут удалены.</p>
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => setReset(false)}>
+              Отмена
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                setGuestEntries(demoEntries)
+                setGuestProfile(demoProfile)
+                setReset(false)
+                setNotice('Демоданные восстановлены.')
+              }}
+            >
+              Сбросить
+            </button>
+          </div>
+        </Modal>
+      )}
+      {notice && (
+        <div className="toast" role="status">
+          <div className="toast-dot" /> {notice}
+          <button className="icon-button" onClick={() => setNotice('')}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
- if (superConfigured && !authenticated) {
-   return (
-     <main style={{
-       minHeight: '100vh',
-       display: 'grid',
-       placeItems: 'center',
-       padding: '20px'
-     }}>
-       <section className="panel"
-         style={{ width: '100%', maxWidth: '420px', textAlign: 'center' }}>
-         <h1>CineStats</h1>
- 
-         <p style={{ margin: '20px 0' }}>
-           Войди в свой аккаунт, чтобы открыть медиатеку.
-         </p>
- 
-         {notice && <p className="notice">{notice}</p>}
- 
-         <button
-           className="primary full"
-           onClick={() => setAuth(true)}
-         >
-           Войти / Зарегистрироваться
-         </button>
-       </section>
- 
-       {auth && <Auth close={closeAuth} onMessage={setNotice}/>}
-     </main>
-   )
- }
- const currentLabel=nav.find(n=>n.id===page)?.label||'Обзор'
- return <div className="app">
- {mobile&&<div className="mobile-shade" onClick={()=>setMobile(false)}/>}
- <aside className={'sidebar '+(mobile?'mobile-open':'')}><button className="brand" onClick={()=>navigate('dashboard')}><div className="brand-icon"><Film size={21} strokeWidth={2.2}/></div><span>Cine<span>Stats</span></span></button><div className="nav-section">КОЛЛЕКЦИЯ</div><nav>{nav.slice(0,4).map(n=><button key={n.id} onClick={()=>navigate(n.id)} className={page===n.id?'nav-active':''}><n.icon size={19}/><span>{n.label}</span>{n.id==='planned'&&<small>{entries.filter(e=>e.status==='planned').length}</small>}</button>)}</nav><div className="nav-section social-section">СООБЩЕСТВО</div><nav>{nav.slice(4,6).map(n=><button key={n.id} onClick={()=>navigate(n.id)} className={page===n.id?'nav-active':''}><n.icon size={19}/><span>{n.label}</span></button>)}</nav><div className="sidebar-bottom"><nav><button onClick={()=>navigate('settings')} className={page==='settings'?'nav-active':''}><Settings size={19}/>Настройки</button></nav><button className="sidebar-profile" onClick={()=>authenticated?navigate('settings'):setAuth(true)}><Avatar profile={me}/><div><strong>{me.display_name}</strong><span>{authenticated?'@'+me.username:'Демо-профиль'}</span></div><ChevronDown size={16}/></button></div></aside>
- <div className="main"><header className="topbar"><div className="breadcrumb"><button className="icon-button menu-toggle" aria-label="Меню" onClick={()=>setMobile(true)}><Menu size={23}/></button><span>{currentLabel}</span>{selected&&<><span className="muted">/</span>{selected.display_name}</>}</div><div className="top-actions"><button className="top-search" onClick={openAdd}><Search size={18}/><span>Найти фильм</span></button>{!authenticated&&<button className="secondary login-btn" onClick={()=>setAuth(true)}><LogIn size={16}/> Войти</button>}<button className="top-avatar" aria-label="Профиль" onClick={()=>navigate('settings')}><Avatar profile={me} size={35}/></button></div></header>
- <main className="content">
- {!authenticated&&<div className="demo-banner"><Info size={15}/><span>{superConfigured?'Деморежим — войди, чтобы сохранить собственный архив в облаке.':'Деморежим — данные сохраняются в этом браузере.'}</span><button onClick={()=>setAuth(true)}>{superConfigured?'Войти':'Подключить аккаунты'} <span>→</span></button></div>}
- {globalError&&<div className="error global-error"><span>{globalError}</span><button className="icon-button" onClick={()=>setGlobalError('')}><X size={16}/></button></div>}
- {!authReady||loading?<div className="loading">Загрузка коллекции…</div>:<>
- {page==='dashboard'&&<Dashboard entries={entries} profile={me} onAdd={openAdd} onMovie={setEdit} onLibrary={()=>navigate('library')}/>}
- {page==='library'&&<Library key="library" entries={entries} title="Моя медиатека" onAdd={openAdd} onMovie={setEdit}/>}
- {page==='planned'&&<Library key="planned" entries={entries.filter(e=>e.status==='planned'||e.status==='watching')} title="Хочу посмотреть" subtitle="Список будущих и текущих просмотров" onAdd={openAdd} onMovie={setEdit}/>}
- {page==='favorites'&&<Library key="favorites" entries={entries.filter(e=>e.favorite)} title="Избранное" subtitle="Фильмы и сериалы, которые хочется сохранить" onAdd={openAdd} onMovie={setEdit}/>}
- {page==='people'&&(selected?<><button className="text-button back" onClick={()=>setSelected(null)}><ChevronLeft size={18}/> Все пользователи</button><div className="profile-header panel"><Avatar profile={selected} size={65}/><div><h2>{selected.display_name}</h2><p>@{selected.username} · {selected.bio}</p></div><button className="secondary" onClick={()=>chooseCompare(selected)}><GitCompareArrows size={17}/> Сравнить оценки</button></div>{otherBusy?<div className="loading">Загрузка медиатеки…</div>:<Library key={selected.id} entries={otherEntries} title="Медиатека" subtitle={stats(otherEntries).watched.length+' просмотров · Средняя оценка '+formatRating(stats(otherEntries).average)} onMovie={setRead} readOnly/>}</>:<People profiles={profiles} me={me} onOpen={openPerson} onCompare={chooseCompare} demo={!authenticated}/>)}
- {page==='compare'&&(otherBusy?<div className="loading">Загрузка оценок…</div>:<Compare profiles={profiles} me={me} entries={entries} other={other} otherEntries={compareEntries} onSelect={chooseCompare}/>)}
- {page==='settings'&&<SettingsPage profile={me} authenticated={authenticated} onSave={saveProfile} onAuth={()=>setAuth(true)} onLogout={logout} onReset={()=>setReset(true)}/>}
- </>}
- <footer>CineStats <span>·</span> Личный киноархив</footer></main></div>
- {auth&&<Auth close={closeAuth} onMessage={setNotice}/>}
- {edit!==undefined&&<EntryEditor key={edit?.id||'new'} initial={edit??undefined} defaultStatus={defaultStatus} onClose={closeEdit} onSave={save} onDelete={del} existing={entries}/>}
- {read&&<ReadEntry entry={read} onClose={closeRead}/>}
- {reset&&<Modal title="Сбросить демоданные?" onClose={()=>setReset(false)}><p>Все изменения локальной демонстрационной коллекции будут удалены.</p><div className="modal-actions"><button className="secondary" onClick={()=>setReset(false)}>Отмена</button><button className="danger" onClick={()=>{setGuestEntries(demoEntries);setGuestProfile(demoProfile);setReset(false);setNotice('Демоданные восстановлены.')}}>Сбросить</button></div></Modal>}
- {notice&&<div className="toast" role="status"><div className="toast-dot"/> {notice}<button className="icon-button" onClick={()=>setNotice('')}><X size={16}/></button></div>}
- </div>
-}
