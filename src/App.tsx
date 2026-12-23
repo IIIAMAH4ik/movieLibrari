@@ -51,6 +51,40 @@ export default function App(){
  async function chooseCompare(p:Profile){setPage('compare');setSelected(null);setOther(p);setCompareEntries([]);setOtherBusy(true);setGlobalError('');try{setCompareEntries(authenticated?await fetchEntries(p.id):sampleEntries(p.id))}catch(e){setGlobalError(errorText(e))}finally{setOtherBusy(false)}}
  async function saveProfile(p:Profile){if(authenticated){const saved=await updateProfile(p);setCloudProfile(saved);setCloudPeople(prev=>[saved,...prev.filter(x=>x.id!==saved.id)])}else setGuestProfile(p)}
  async function logout(){try{const {error}=await supabase!.auth.signOut();if(error)throw error;setNotice('Ты вышел из аккаунта.')}catch(e){setGlobalError(errorText(e))}}
+ if (superConfigured && !authReady) {
+  return <div className="loading">Загрузка...</div>
+}
+
+ if (superConfigured && !authenticated) {
+   return (
+     <main style={{
+       minHeight: '100vh',
+       display: 'grid',
+       placeItems: 'center',
+       padding: '20px'
+     }}>
+       <section className="panel"
+         style={{ width: '100%', maxWidth: '420px', textAlign: 'center' }}>
+         <h1>CineStats</h1>
+ 
+         <p style={{ margin: '20px 0' }}>
+           Войди в свой аккаунт, чтобы открыть медиатеку.
+         </p>
+ 
+         {notice && <p className="notice">{notice}</p>}
+ 
+         <button
+           className="primary full"
+           onClick={() => setAuth(true)}
+         >
+           Войти / Зарегистрироваться
+         </button>
+       </section>
+ 
+       {auth && <Auth close={closeAuth} onMessage={setNotice}/>}
+     </main>
+   )
+ }
  const currentLabel=nav.find(n=>n.id===page)?.label||'Обзор'
  return <div className="app">
  {mobile&&<div className="mobile-shade" onClick={()=>setMobile(false)}/>}
