@@ -1,2 +1,5 @@
 [functions.catalog-search]
 verify_jwt = false
+
+[functions.catalog-refresh]
+verify_jwt = false
