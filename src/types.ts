@@ -1,0 +1,17 @@
+export type MediaType = 'movie' | 'tv'
+export type Status = 'watched' | 'watching' | 'planned'
+export type Media = {
+  id: string; catalog_key: string; title: string; type: MediaType; year: number | null
+  poster: string | null; genres: string[]; runtime: number | null; overview: string; creator: string
+}
+export type Entry = {
+  id: string; user_id: string; media_id: string; status: Status; rating: number | null
+  watched_date: string | null; review: string; favorite: boolean; updated_at: string; media: Media
+}
+export type Profile = {id: string; username: string; display_name: string; bio: string; is_public: boolean}
+export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'|'favorite'>
+export type Page = 'dashboard'|'library'|'planned'|'favorites'|'people'|'compare'|'settings'
+export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
+export const round = (n:number) => Math.round(n*10)/10
+export const formatRating = (n:number|null) => n===null?'—':n.toFixed(1).replace('.',',')
+export const today = () => new Date().toLocaleDateString('sv-SE')
