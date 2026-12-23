@@ -26,7 +26,7 @@ import {
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusLabels, today, round } from './types'
 import { demoMedia } from './demo'
-import { hasTmdb, searchTmdb } from './db'
+import { searchCatalog, searchTmdb, resolveCatalogMedia } from './db'
 
 const localPosters = new Set([
   '1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
@@ -559,7 +559,7 @@ export function EntryEditor({
   onSave,
   onDelete,
   existing,
-  onCatalog,
+  authenticated,
 }: {
   initial?: Entry
   defaultStatus: Status
@@ -567,7 +567,7 @@ export function EntryEditor({
   onSave: (m: Media, f: EntryFields) => Promise<void>
   onDelete?: (id: string) => Promise<void>
   existing: Entry[]
-  onCatalog?: () => void
+  authenticated: boolean
 }) {
   const [media, setMedia] = useState<Media | null>(initial?.media ?? null)
   const [fields, setFields] = useState<EntryFields>(
@@ -601,30 +601,60 @@ export function EntryEditor({
   const [creator, setCreator] = useState('')
   const [runtime, setRuntime] = useState('')
   const [searched, setSearched] = useState(false)
+  const [catalogNote, setCatalogNote] = useState('')
+
+  // Открываем готовую подборку из базы, даже до ввода названия.
+  useEffect(() => {
+    if (initial) return
+    let cancelled = false
+    setBusy(true)
+    const initialResults = authenticated ? searchCatalog('') : Promise.resolve(demoMedia)
+    initialResults
+      .then(items => { if (!cancelled) setResults(items) })
+      .catch(() => { if (!cancelled) setCatalogNote('Не удалось загрузить общий каталог. Попробуй поиск ещё раз.') })
+      .finally(() => { if (!cancelled) setBusy(false) })
+    return () => { cancelled = true }
+  }, [authenticated, initial])
 
   async function search(e: React.FormEvent) {
     e.preventDefault()
-    if (!query.trim()) return
+    const term = query.trim()
     setBusy(true)
     setError('')
-    setSearched(true)
+    setCatalogNote('')
+    setSearched(Boolean(term))
     try {
-      const local = demoMedia.filter((m) => m.title.toLowerCase().includes(query.toLowerCase()))
-      const remote = hasTmdb ? await searchTmdb(query) : []
-      const all = [...remote, ...local]
-      setResults(all.filter((m, i) => all.findIndex((a) => a.catalog_key === m.catalog_key) === i))
-    } catch (err: any) {
-      setError(err.message)
-      setResults([])
+      if (!authenticated) {
+        const normalized = term.toLocaleLowerCase('ru')
+        setResults(demoMedia.filter(m => m.title.toLocaleLowerCase('ru').includes(normalized)))
+        return
+      }
+      const [local, remote] = await Promise.allSettled([
+        searchCatalog(term),
+        term.length >= 2 ? searchTmdb(term) : Promise.resolve([]),
+      ])
+      const localItems = local.status === 'fulfilled' ? local.value : []
+      const remoteItems = remote.status === 'fulfilled' ? remote.value : []
+      // Карточки общего каталога имеют приоритет перед внешними результатами.
+      const all = [...localItems, ...remoteItems]
+      setResults(all.filter((m, i) => all.findIndex(a => a.catalog_key === m.catalog_key) === i))
+      if (local.status === 'rejected') setCatalogNote('Общий каталог временно недоступен.')
+      if (remote.status === 'rejected') {
+        setCatalogNote(local.status === 'rejected'
+          ? 'Поиск временно недоступен. Проверь подключение каталога.'
+          : 'TMDB временно недоступен. Показаны результаты общего каталога.')
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Ошибка поиска')
     } finally {
       setBusy(false)
     }
   }
 
-  function choose(m: Media) {
-    const match = existing.find((e) => e.media.catalog_key === m.catalog_key)
-    setMedia(match?.media ?? m)
-    if (match)
+  function applyMedia(m: Media) {
+    const match = existing.find(e => e.media.id === m.id || e.media.catalog_key === m.catalog_key)
+    setMedia(authenticated ? m : match?.media ?? m)
+    if (match) {
       setFields({
         status: match.status,
         rating: match.rating,
@@ -632,7 +662,36 @@ export function EntryEditor({
         review: match.review,
         favorite: match.favorite,
       })
+    } else {
+      setFields({
+        status: defaultStatus,
+        rating: null,
+        watched_date: defaultStatus === 'watched' ? today() : null,
+        review: '',
+        favorite: false,
+      })
+    }
     setManual(false)
+  }
+
+  async function choose(m: Media) {
+    const needsDetails = m.catalog_key.startsWith('tmdb:') && (!m.runtime || !m.creator)
+    if (!authenticated || (!m.id.startsWith('tmdb:') && !needsDetails)) {
+      applyMedia(m)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      // Сначала получаем канонический UUID, чтобы не перезаписать случайно
+      // существующую личную оценку при совпадении с записью Кинопоиска.
+      applyMedia(await resolveCatalogMedia(m))
+    } catch (err: unknown) {
+      if (!m.id.startsWith('tmdb:')) applyMedia(m)
+      else setError(err instanceof Error ? err.message : 'Не удалось открыть карточку')
+    } finally {
+      setBusy(false)
+    }
   }
 
   function createManual(e: React.FormEvent) {
@@ -640,7 +699,7 @@ export function EntryEditor({
     if (!title.trim()) return
     const cleanTitle = title.trim()
     const yr = year ? Number(year) : null
-    choose({
+    applyMedia({
       id: crypto.randomUUID(),
       catalog_key: 'manual:' + type + ':' + cleanTitle.toLocaleLowerCase('ru') + ':' + (yr ?? ''),
       title: cleanTitle,
@@ -699,26 +758,29 @@ export function EntryEditor({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Название фильма или сериала"
+                maxLength={120}
               />
             </label>
             <button className="primary" disabled={busy}>
               {busy ? 'Поиск…' : 'Найти'}
             </button>
           </form>
-          {!hasTmdb && (
-            <p className="notice">
-              Поиск по встроенным примерам. Для полного поиска настрой TMDB API или добавь вручную.
-            </p>
+          {catalogNote && <p className="notice" role="status">{catalogNote}</p>}
+          {!searched && !busy && results.length > 0 && (
+            <p className="muted small">{authenticated ? 'Из общего каталога' : 'Встроенные примеры'}</p>
           )}
           <div className="search-results">
             {results.map((m) => (
-              <button className="search-result" key={m.catalog_key} onClick={() => choose(m)}>
+              <button className="search-result" key={m.catalog_key} disabled={busy} onClick={() => choose(m)}>
                 <Poster media={m} />
                 <div>
                   <strong>{m.title}</strong>
                   <p>
                     {m.year || '—'} · {m.type === 'movie' ? 'Фильм' : 'Сериал'}
+                    {m.genres.length > 0 ? ' · ' + m.genres.slice(0, 2).join(', ') : ''}
                   </p>
+                  {existing.some(e => e.media.catalog_key === m.catalog_key) &&
+                    <span className="success small">В медиатеке</span>}
                 </div>
                 <ChevronRight size={18} />
               </button>
@@ -727,6 +789,7 @@ export function EntryEditor({
           {searched && !busy && !results.length && <p className="muted">Совпадений нет.</p>}
           <button
             className="secondary full"
+            disabled={busy}
             onClick={() => {
               setManual(true)
               setTitle(query)
@@ -817,6 +880,8 @@ export function EntryEditor({
                 {media.year || '—'} · {media.type === 'movie' ? 'Фильм' : 'Сериал'}
               </p>
               <p>{media.genres.join(' · ')}</p>
+              {media.creator && <p>{media.creator}</p>}
+              {media.runtime && <p>{media.runtime} мин.</p>}
             </div>
             {!initial && (
               <button
@@ -829,6 +894,7 @@ export function EntryEditor({
               </button>
             )}
           </div>
+          {media.overview && <p className="muted small">{media.overview}</p>}
           <label>
             Статус
             <select
@@ -950,6 +1016,8 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
             {entry.media.year || '—'} · {entry.media.type === 'movie' ? 'Фильм' : 'Сериал'}
           </p>
           <p>{entry.media.genres.join(' · ')}</p>
+          {entry.media.creator && <p>{entry.media.creator}</p>}
+          {entry.media.runtime && <p>{entry.media.runtime} мин.</p>}
           <div className="rating-big">
             <Star size={17} /> {formatRating(entry.rating)} / 10
           </div>

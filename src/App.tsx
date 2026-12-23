@@ -35,7 +35,9 @@ import {
   fetchEntries,
   fetchProfile,
   fetchProfiles,
-  hasTmdb,
+  catalogStatus,
+  countCatalog,
+  seedCatalogPage,
   removeEntry,
   saveEntry,
   supabase,
@@ -210,6 +212,42 @@ function SettingsPage({
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   useEffect(() => setDraft(profile), [profile])
+  const [tmdbStatus, setTmdbStatus] = useState<{ configured: boolean; canSeed: boolean } | null>(null)
+  const [catalogSize, setCatalogSize] = useState<number | null>(null)
+  const [seedBusy, setSeedBusy] = useState(false)
+  const [seedProgress, setSeedProgress] = useState(0)
+  const [seedMessage, setSeedMessage] = useState('')
+
+  useEffect(() => {
+    if (!authenticated) return
+    let cancelled = false
+    countCatalog().then(n => { if (!cancelled) setCatalogSize(n) }).catch(() => {})
+    catalogStatus()
+      .then(status => { if (!cancelled) setTmdbStatus(status) })
+      .catch(() => { if (!cancelled) setTmdbStatus({ configured: false, canSeed: false }) })
+    return () => { cancelled = true }
+  }, [authenticated])
+
+  async function seedCatalog() {
+    if (!tmdbStatus?.canSeed || seedBusy) return
+    setSeedBusy(true)
+    setSeedProgress(0)
+    setSeedMessage('')
+    let processed = 0
+    try {
+      for (let page = 1; page <= 15; page++) {
+        processed += await seedCatalogPage(page)
+        setSeedProgress(page)
+      }
+      setSeedMessage(`Обработано ${processed} карточек, включая уже существующие.`)
+    } catch (error) {
+      setSeedMessage('Импорт остановлен: ' + errorText(error) + '. Повторный запуск безопасен.')
+    } finally {
+      try { setCatalogSize(await countCatalog()) } catch { /* keep last count */ }
+      setSeedBusy(false)
+    }
+  }
+
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -298,18 +336,37 @@ function SettingsPage({
           </div>
           <div className="settings-status">
             <span>TMDB</span>
-            <b className={hasTmdb ? 'success' : 'muted'}>
-              {hasTmdb ? 'Подключён' : 'Не подключён'}
+            <b className={tmdbStatus?.configured ? 'success' : 'muted'}>
+              {tmdbStatus?.configured ? 'Подключён' : tmdbStatus === null && authenticated ? 'Проверка…' : 'Не подключён'}
             </b>
           </div>
+          {authenticated && (
+            <div className="settings-status">
+              <span>Общий каталог</span>
+              <b>{catalogSize === null ? '—' : catalogSize.toLocaleString('ru-RU')}</b>
+            </div>
+          )}
+          {tmdbStatus?.configured && tmdbStatus.canSeed && (
+            <>
+              <button className="secondary full" onClick={seedCatalog} disabled={seedBusy}>
+                {seedBusy ? `Пополнение… ${seedProgress}/15` : 'Пополнить общий каталог'}
+              </button>
+              <p className="muted small" role="status">
+                {seedMessage || 'Популярные и высокооценённые фильмы и сериалы из TMDB. Личные оценки не меняются.'}
+              </p>
+            </>
+          )}
           {!authenticated && (
             <button className="danger" onClick={onReset}>
               Сбросить демоданные
             </button>
           )}
           <div className="tmdb-credit">
-            Информация и изображения могут предоставляться TMDB. Этот проект не одобрен и не
-            сертифицирован TMDB.
+            <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
+              <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
+                width="85" alt="The Movie Database (TMDB)" style={{ display: 'block', marginBottom: 8 }} />
+            </a>
+            This product uses the TMDB API but is not endorsed or certified by TMDB.
           </div>
         </section>
       </div>
@@ -791,6 +848,7 @@ export default function App() {
           onSave={save}
           onDelete={del}
           existing={entries}
+          authenticated={authenticated}
         />
       )}
       {read && <ReadEntry entry={read} onClose={closeRead} />}
