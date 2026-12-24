@@ -376,6 +376,7 @@ function SettingsPage({
 
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard')
+  const [ratingFilter, setRatingFilter] = useState<number | null>(null)
   const [mobile, setMobile] = useState(false)
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!supabase)
@@ -477,7 +478,8 @@ export default function App() {
     return () => clearTimeout(t)
   }, [notice])
 
-  function navigate(p: Page) {
+  function navigate(p: Page, rating: number | null = null) {
+    setRatingFilter(p === 'library' ? rating : null)
     setPage(p)
     setMobile(false)
     setSelected(null)
@@ -735,6 +737,7 @@ export default function App() {
                   onAdd={openAdd}
                   onMovie={setEdit}
                   onLibrary={() => navigate('library')}
+                  onRatingSelect={(rating) => navigate('library', rating)}
                 />
               )}
               {page === 'library' && (
@@ -742,6 +745,8 @@ export default function App() {
                   key="library"
                   entries={entries}
                   title="Моя медиатека"
+                  ratingFilter={ratingFilter}
+                  onRatingFilterChange={setRatingFilter}
                   onAdd={openAdd}
                   onMovie={setEdit}
                 />
