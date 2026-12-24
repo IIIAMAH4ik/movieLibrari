@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Area,
   AreaChart,
@@ -22,6 +23,9 @@ import {
   ChevronRight,
   Trash2,
   MonitorPlay,
+  Forward,
+  Check,
+  Copy,
 } from 'lucide-react'
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
@@ -74,6 +78,107 @@ export function Avatar({ profile, size = 36 }: { profile: Profile; size?: number
   )
 }
 
+// Share public TMDB pages, never CineStats user data or an API URL.
+export function tmdbShareLink(media: Pick<Media, 'catalog_key' | 'type' | 'title'>) {
+  const match = /^tmdb:(movie|tv):([1-9][0-9]{0,11})$/.exec(media.catalog_key)
+  if (match && match[1] === media.type) {
+    return {
+      url: `https://www.themoviedb.org/${match[1]}/${match[2]}?language=ru-RU`,
+      exact: true,
+    }
+  }
+
+  // No guessing at a movie ID: an unlinked record can only share a search URL.
+  const url = new URL('https://www.themoviedb.org/search')
+  url.searchParams.set('query', media.title)
+  url.searchParams.set('language', 'ru-RU')
+  return { url: url.href, exact: false }
+}
+
+export function MediaShareButton({ media }: { media: Media }) {
+  const [copied, setCopied] = useState(false)
+  const [showLink, setShowLink] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const link = tmdbShareLink(media)
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 2400)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link.url)
+      setCopied(true)
+      setCopyFailed(false)
+      setShowLink(false)
+    } catch {
+      // Clipboard permission can be denied. Keep the link accessible manually.
+      setCopyFailed(true)
+      setShowLink(true)
+    }
+  }
+
+  function share() {
+    if (link.exact) void copy()
+    else {
+      setCopyFailed(false)
+      setShowLink(true)
+    }
+  }
+
+  return (
+    <div className="media-share-control">
+      <button
+        type="button"
+        className={'media-share-button' + (copied ? ' media-share-button--copied' : '')}
+        title={copied ? 'Ссылка скопирована' : 'Поделиться'}
+        aria-label={`Поделиться: ${media.title}`}
+        onClick={share}
+      >
+        {copied ? <Check size={17} /> : <Forward size={19} />}
+      </button>
+      {copied && (
+        <span className="media-share-feedback" role="status">
+          Ссылка скопирована
+        </span>
+      )}
+      {showLink && createPortal(
+        <Modal title="Поделиться" onClose={() => setShowLink(false)}>
+          <div className="form-grid">
+            {!link.exact && (
+              <p className="muted small">У этой записи нет TMDB ID. Ссылка ведёт на поиск по названию в TMDB.</p>
+            )}
+            {copyFailed && (
+              <p className="notice">Автоматическое копирование недоступно. Можно скопировать ссылку вручную.</p>
+            )}
+            <label>
+              Ссылка на TMDB
+              <input
+                aria-label="Ссылка на TMDB"
+                value={link.url}
+                readOnly
+                autoFocus
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+            <div className="modal-actions">
+              <a className="secondary media-share-open" href={link.url} target="_blank" rel="noopener noreferrer">
+                Открыть TMDB
+              </a>
+              <button type="button" className="primary" onClick={() => void copy()}>
+                <Copy size={16} /> Скопировать
+              </button>
+            </div>
+          </div>
+        </Modal>,
+        document.body
+      )}
+    </div>
+  )
+}
+
 export function MovieCard({
   entry,
   onClick,
@@ -84,30 +189,36 @@ export function MovieCard({
   readOnly?: boolean
 }) {
   return (
-    <button
-      className="movie-card"
-      onClick={onClick}
-      aria-label={(readOnly ? 'Открыть ' : 'Изменить ') + entry.media.title}
-    >
-      <div className="movie-image">
-        <Poster media={entry.media} />
-        {entry.rating !== null && (
-          <div className="rating-pill">
-            <Star size={12} fill="currentColor" />
-            {formatRating(entry.rating)}
-          </div>
-        )}
-        {entry.favorite && (
-          <div className="favorite-pill">
-            <Heart size={13} fill="currentColor" />
-          </div>
-        )}
+    <article className="movie-card-frame">
+      <button
+        type="button"
+        className="movie-card"
+        onClick={onClick}
+        aria-label={(readOnly ? 'Открыть ' : 'Изменить ') + entry.media.title}
+      >
+        <div className="movie-image">
+          <Poster media={entry.media} />
+          {entry.rating !== null && (
+            <div className="rating-pill">
+              <Star size={12} fill="currentColor" />
+              {formatRating(entry.rating)}
+            </div>
+          )}
+          {entry.favorite && (
+            <div className="favorite-pill">
+              <Heart size={13} fill="currentColor" />
+            </div>
+          )}
+        </div>
+        <strong title={entry.media.title}>{entry.media.title}</strong>
+        <div className="movie-meta">
+          {entry.media.year || '—'} <span>·</span> {entry.media.type === 'movie' ? 'Фильм' : 'Сериал'}
+        </div>
+      </button>
+      <div className="movie-share-layer">
+        <MediaShareButton media={entry.media} />
       </div>
-      <strong title={entry.media.title}>{entry.media.title}</strong>
-      <div className="movie-meta">
-        {entry.media.year || '—'} <span>·</span> {entry.media.type === 'movie' ? 'Фильм' : 'Сериал'}
-      </div>
-    </button>
+    </article>
   )
 }
 
@@ -1066,6 +1177,7 @@ export function EntryEditor({
               {media.creator && <p>{media.creator}</p>}
               {media.runtime && <p>{media.runtime} мин.</p>}
             </div>
+            <MediaShareButton media={media} />
             {!initial && (
               <button
                 type="button"
@@ -1210,6 +1322,7 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
             <Star size={17} /> {formatRating(entry.rating)} / 10
           </div>
         </div>
+        <MediaShareButton media={entry.media} />
       </div>
       <p>
         <span className="muted">Статус:</span> {statusLabels[statusForMedia(entry.media.type, entry.status)]}
