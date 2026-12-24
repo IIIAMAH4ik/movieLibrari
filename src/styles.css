@@ -77,15 +77,26 @@
   opacity: 1;
 }
 
-/* Keep the share action separate from the movie-card button. */
+/* Reserve the right side of the caption for sharing; never cover the poster. */
 .movie-card-frame {
+  --movie-share-size: 28px;
+  --movie-share-space: calc(var(--movie-share-size) + 6px);
   position: relative;
   min-width: 0;
+  align-self: start;
   transition: transform .18s;
 }
 
 .movie-card-frame .movie-card {
   width: 100%;
+}
+
+.movie-card-frame .movie-card > strong,
+.movie-card-frame .movie-card > .movie-meta {
+  max-width: calc(100% - var(--movie-share-space));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .movie-card-frame .movie-card:hover {
@@ -98,12 +109,11 @@
 
 .movie-share-layer {
   position: absolute;
-  inset: 0 0 auto;
-  aspect-ratio: 2 / 3;
+  right: 0;
+  bottom: 0;
   display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: 8px;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
 }
 
@@ -154,6 +164,43 @@
   white-space: nowrap;
   box-shadow: 0 4px 10px #0003;
   pointer-events: none;
+}
+
+/* A compact, quiet share icon for the space below the poster. */
+.movie-card-frame .media-share-button {
+  width: var(--movie-share-size);
+  height: var(--movie-share-size);
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  color: #9aa0b3;
+}
+
+.movie-card-frame .media-share-button:hover,
+.movie-card-frame .media-share-button:focus-visible {
+  color: #c5b9ff;
+  background: #29263d;
+  border-color: #494260;
+}
+
+.movie-card-frame .media-share-button--copied,
+.movie-card-frame .media-share-button--copied:hover,
+.movie-card-frame .media-share-button--copied:focus-visible {
+  color: #75d2b7;
+}
+
+/* The checkmark is visible; the copy announcement remains screen-reader accessible. */
+.movie-card-frame .media-share-feedback {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .media-share-open {
