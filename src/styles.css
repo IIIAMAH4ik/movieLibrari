@@ -37,7 +37,7 @@
   fill: currentColor;
 }
 
-/* Interactive rating distribution: no solid hover background. */
+/* Rating distribution: open gradient outline and centered axis accent. */
 .rating-chart-interactive .recharts-wrapper {
   cursor: pointer;
 }
@@ -53,14 +53,26 @@
 
 .rating-axis-tick text {
   fill: #878d9d;
+  transition: fill .15s;
 }
 
+.rating-axis-underline {
+  stroke: #b3a5ff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0;
+  transition: opacity .15s;
+}
+
+.rating-axis-tick--active text,
 .rating-axis-tick:hover text,
 .rating-axis-tick:focus-visible text {
   fill: #c5b9ff;
+  font-weight: 600;
 }
 
-.rating-axis-tick:focus-visible rect {
-  stroke: #a398ff;
-  stroke-width: 1.5;
+.rating-axis-tick--active .rating-axis-underline,
+.rating-axis-tick:hover .rating-axis-underline,
+.rating-axis-tick:focus-visible .rating-axis-underline {
+  opacity: 1;
 }
