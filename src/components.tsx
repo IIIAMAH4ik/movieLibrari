@@ -970,14 +970,16 @@ export function EntryEditor({
               onChange={(e) => setFields((f) => ({ ...f, review: e.target.value }))}
             />
           </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={fields.favorite}
-              onChange={(e) => setFields((f) => ({ ...f, favorite: e.target.checked }))}
-            />{' '}
-            <Heart size={17} /> В избранное
-          </label>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={fields.favorite}
+            className="favorite-toggle"
+            onClick={() => setFields((f) => ({ ...f, favorite: !f.favorite }))}
+          >
+            <Heart size={20} aria-hidden="true" />
+            <span>В избранное</span>
+          </button>
           <div className="modal-actions">
             {initial && onDelete && (
               <button
