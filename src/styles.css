@@ -4,3 +4,35 @@
 @media(max-width:1120px){.sidebar{width:210px;padding-left:11px;padding-right:11px}.main{margin-left:210px}.content{padding:20px}.topbar{padding:0 20px}.stat{padding:13px}.stats-grid,.dashboard-charts{gap:12px}.panel{padding:16px}.movie-grid{grid-template-columns:repeat(auto-fill,minmax(125px,1fr))}.recent-grid{grid-template-columns:repeat(5,minmax(0,1fr))}.welcome h1{font-size:30px}}
 @media(max-width:850px){.sidebar{transform:translateX(-100%);transition:transform .2s;width:232px}.sidebar.mobile-open{transform:translateX(0)}.main{margin-left:0}.mobile-shade{display:block;position:fixed;inset:0;background:#0008;z-index:19}.menu-toggle{display:inline-flex}.content{padding:20px}.topbar{height:60px}.top-actions{gap:8px}.welcome h1{font-size:30px}.dashboard-charts{grid-template-columns:1.5fr 1fr}.stat-label{font-size:11px}}
 @media(max-width:580px){.content{padding:16px 13px}.topbar{padding:0 12px}.top-search span,.top-avatar{display:none}.top-search{padding:9px}.demo-banner{font-size:10.5px;margin-bottom:18px}.demo-banner button{font-size:10px}.welcome,.page-heading{align-items:flex-start;flex-direction:column;margin-bottom:18px;gap:12px}.welcome h1{font-size:29px}.welcome p,.page-heading p{font-size:12px}.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.stat{min-height:108px}.stat strong{font-size:25px}.dashboard-charts,.settings-grid{grid-template-columns:1fr}.genre-list{margin-top:12px}.panel-head{margin-bottom:15px}.recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.movie-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 12px}.filters .search-field{flex-basis:100%}.filters select{flex:1}.filters .segmented{width:100%;justify-content:space-around}.filters .segmented button{flex:1}.compare-summary{grid-template-columns:1fr;gap:8px}.compare-summary .panel{display:flex;align-items:center;justify-content:space-between}.form-row{grid-template-columns:1fr}.modal{padding:16px}.profile-header{flex-wrap:wrap}.profile-header>button{width:100%}.rating-buttons button{height:30px}.search-row .primary{padding:9px 12px}.chart{height:190px}.small-chart{height:160px}}
+
+/* Сердечко вместо квадратного чекбокса избранного. */
+.favorite-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 0;
+  border-radius: 6px;
+  color: #b3b6c7;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.favorite-toggle svg {
+  flex-shrink: 0;
+  fill: none;
+  transition: color .16s, fill .16s;
+}
+
+.favorite-toggle:hover {
+  color: #ee9fb6;
+}
+
+.favorite-toggle[aria-checked="true"] {
+  color: #ee9fb6;
+}
+
+.favorite-toggle[aria-checked="true"] svg {
+  fill: currentColor;
+}
