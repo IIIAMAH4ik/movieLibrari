@@ -76,3 +76,91 @@
 .rating-axis-tick:focus-visible .rating-axis-underline {
   opacity: 1;
 }
+
+/* Keep the share action separate from the movie-card button. */
+.movie-card-frame {
+  position: relative;
+  min-width: 0;
+  transition: transform .18s;
+}
+
+.movie-card-frame .movie-card {
+  width: 100%;
+}
+
+.movie-card-frame .movie-card:hover {
+  transform: none;
+}
+
+.movie-card-frame:hover {
+  transform: translateY(-4px);
+}
+
+.movie-share-layer {
+  position: absolute;
+  inset: 0 0 auto;
+  aspect-ratio: 2 / 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 8px;
+  pointer-events: none;
+}
+
+.media-share-control {
+  position: relative;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.media-share-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #f0edf22b;
+  background: #161921e8;
+  backdrop-filter: blur(6px);
+  color: #eeeaf7;
+  box-shadow: 0 3px 10px #0003;
+  pointer-events: auto;
+  transition: background .16s, color .16s, border-color .16s;
+}
+
+.media-share-button:hover,
+.media-share-button:focus-visible {
+  color: #c5b9ff;
+  background: #29263d;
+  border-color: #a398ff;
+}
+
+.media-share-button--copied {
+  color: #75d2b7;
+}
+
+.media-share-feedback {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 5px);
+  padding: 6px 8px;
+  border: 1px solid #3b464c;
+  background: #1b242a;
+  border-radius: 6px;
+  color: #91dbc4;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px #0003;
+  pointer-events: none;
+}
+
+.media-share-open {
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .movie-card-frame { transition: none; }
+  .movie-card-frame:hover { transform: none; }
+}
