@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import {
   Area,
   AreaChart,
@@ -179,22 +179,53 @@ function RatingChartOutline({
   width?: number
   height?: number
 }) {
-  const inset = 2
-  if (width <= inset * 2 || height <= inset * 2) return null
+  const gradientId = `rating-hover-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const inset = Math.max(2, width * 0.045)
+  if (!Number.isFinite(x + y + width + height) || width <= inset * 2 || height <= 4) return null
+
+  // Recharts supplies the category band, centered on the bar and its axis tick.
+  const center = x + width / 2
+  const halfWidth = width / 2 - inset
+  const left = center - halfWidth
+  const right = center + halfWidth
+  const top = y + 2
+  const bottom = y + height
+  const radius = Math.min(6, halfWidth, (bottom - top) / 2)
+
+  // An open-bottom path with equal side margins and a vertical fade.
+  const path = [
+    `M ${left} ${bottom}`,
+    `V ${top + radius}`,
+    `Q ${left} ${top} ${left + radius} ${top}`,
+    `H ${right - radius}`,
+    `Q ${right} ${top} ${right} ${top + radius}`,
+    `V ${bottom}`,
+  ].join(' ')
+
   return (
-    <rect
-      className="rating-chart-outline"
-      x={x + inset}
-      y={y + inset}
-      width={width - inset * 2}
-      height={height - inset * 2}
-      rx={6}
-      fill="none"
-      stroke="#a398ff"
-      strokeWidth={1.5}
-      pointerEvents="none"
-      aria-hidden="true"
-    />
+    <g pointerEvents="none" aria-hidden="true">
+      <defs>
+        <linearGradient
+          id={gradientId}
+          gradientUnits="userSpaceOnUse"
+          x1={center}
+          y1={top}
+          x2={center}
+          y2={bottom}
+        >
+          <stop offset="0%" stopColor="#b3a5ff" stopOpacity={1} />
+          <stop offset="55%" stopColor="#b3a5ff" stopOpacity={0.5} />
+          <stop offset="100%" stopColor="#b3a5ff" stopOpacity={0.05} />
+        </linearGradient>
+      </defs>
+      <path
+        className="rating-chart-outline"
+        d={path}
+        fill="none"
+        stroke={`url(#${gradientId})`}
+        strokeWidth={1.5}
+      />
+    </g>
   )
 }
 
@@ -202,11 +233,13 @@ function RatingAxisTick({
   x = 0,
   y = 0,
   payload,
+  hoveredRating,
   onSelect,
 }: {
   x?: number
   y?: number
   payload?: { value: string | number }
+  hoveredRating: number | null
   onSelect: (rating: number) => void
 }) {
   if (payload === undefined) return null
@@ -214,7 +247,7 @@ function RatingAxisTick({
   if (!Number.isInteger(rating) || rating < 0 || rating > 10) return null
   return (
     <g
-      className="rating-axis-tick"
+      className={rating === hoveredRating ? 'rating-axis-tick rating-axis-tick--active' : 'rating-axis-tick'}
       role="button"
       tabIndex={0}
       aria-label={`Показать фильмы и сериалы с оценкой ${rating}`}
@@ -233,6 +266,14 @@ function RatingAxisTick({
       <text x={x} y={y} dy="0.71em" textAnchor="middle" fontSize={12}>
         {rating}
       </text>
+      <line
+        className="rating-axis-underline"
+        x1={x - 8}
+        x2={x + 8}
+        y1={y + 17}
+        y2={y + 17}
+        pointerEvents="none"
+      />
     </g>
   )
 }
@@ -254,6 +295,7 @@ export function Dashboard({
 }) {
   const s = stats(entries)
   const [period, setPeriod] = useState('6')
+  const [hoveredRating, setHoveredRating] = useState<number | null>(null)
   const data = useMemo(
     () =>
       Array.from({ length: Number(period) }, (_, i) => {
@@ -284,10 +326,19 @@ export function Dashboard({
         b.updated_at.localeCompare(a.updated_at)
     )
     .slice(0, 5)
-  const dist = Array.from({ length: 11 }, (_, i) => ({
-    score: String(i),
-    Оценки: s.rated.filter((e) => ratingBucket(e.rating) === i).length,
-  }))
+  const dist = useMemo(
+    () => Array.from({ length: 11 }, (_, i) => ({
+      score: String(i),
+      Оценки: entries.filter((e) => ratingBucket(e.rating) === i).length,
+    })),
+    [entries]
+  )
+  function updateHoveredRating(state: { activeLabel?: string | number; isTooltipActive?: boolean } | null) {
+    const selected = state?.isTooltipActive
+      ? dist.find((d) => d.score === String(state.activeLabel))
+      : undefined
+    setHoveredRating(selected ? Number(selected.score) : null)
+  }
   const cards = [
     { label: 'Фильмов просмотрено', value: s.movies, icon: Film, color: 'violet' },
     { label: 'Сериалов просмотрено', value: s.series, icon: MonitorPlay, color: 'blue' },
@@ -451,6 +502,10 @@ export function Dashboard({
             <BarChart
               data={dist}
               margin={{ left: -25, right: 10 }}
+              style={{ cursor: 'pointer' }}
+              onMouseEnter={updateHoveredRating}
+              onMouseMove={updateHoveredRating}
+              onMouseLeave={() => setHoveredRating(null)}
               onClick={(state) => {
                 const selected = dist.find((d) => d.score === String(state?.activeLabel))
                 if (selected) onRatingSelect(Number(selected.score))
@@ -462,7 +517,7 @@ export function Dashboard({
                 axisLine={false}
                 tickLine={false}
                 interval={0}
-                tick={<RatingAxisTick onSelect={onRatingSelect} />}
+                tick={<RatingAxisTick hoveredRating={hoveredRating} onSelect={onRatingSelect} />}
               />
               <YAxis
                 allowDecimals={false}
