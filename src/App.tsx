@@ -45,7 +45,7 @@ import {
   updateProfile,
 } from './db'
 import type { Entry, EntryFields, Media, Page, Profile, Status } from './types'
-import { formatRating } from './types'
+import { formatRating, statusForMedia } from './types'
 
 const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'dashboard', label: 'Обзор', icon: BarChart3 },
@@ -626,7 +626,7 @@ export default function App() {
               <n.icon size={19} />
               <span>{n.label}</span>
               {n.id === 'planned' && (
-                <small>{entries.filter((e) => e.status === 'planned').length}</small>
+                <small>{entries.filter((e) => statusForMedia(e.media.type, e.status) === 'planned').length}</small>
               )}
             </button>
           ))}
