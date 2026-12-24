@@ -163,18 +163,94 @@ const tooltipStyle = {
   fontSize: 12,
 }
 
+// The chart and the library must group decimal ratings in exactly the same way.
+function ratingBucket(rating: number | null): number | null {
+  return rating === null ? null : Math.round(rating)
+}
+
+function RatingChartOutline({
+  x = 0,
+  y = 0,
+  width = 0,
+  height = 0,
+}: {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+}) {
+  const inset = 2
+  if (width <= inset * 2 || height <= inset * 2) return null
+  return (
+    <rect
+      className="rating-chart-outline"
+      x={x + inset}
+      y={y + inset}
+      width={width - inset * 2}
+      height={height - inset * 2}
+      rx={6}
+      fill="none"
+      stroke="#a398ff"
+      strokeWidth={1.5}
+      pointerEvents="none"
+      aria-hidden="true"
+    />
+  )
+}
+
+function RatingAxisTick({
+  x = 0,
+  y = 0,
+  payload,
+  onSelect,
+}: {
+  x?: number
+  y?: number
+  payload?: { value: string | number }
+  onSelect: (rating: number) => void
+}) {
+  if (payload === undefined) return null
+  const rating = Number(payload.value)
+  if (!Number.isInteger(rating) || rating < 0 || rating > 10) return null
+  return (
+    <g
+      className="rating-axis-tick"
+      role="button"
+      tabIndex={0}
+      aria-label={`Показать фильмы и сериалы с оценкой ${rating}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onSelect(rating)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onSelect(rating)
+        }
+      }}
+    >
+      <rect x={x - 10} y={y - 2} width={20} height={20} rx={4} fill="transparent" />
+      <text x={x} y={y} dy="0.71em" textAnchor="middle" fontSize={12}>
+        {rating}
+      </text>
+    </g>
+  )
+}
+
 export function Dashboard({
   entries,
   profile,
   onAdd,
   onMovie,
   onLibrary,
+  onRatingSelect,
 }: {
   entries: Entry[]
   profile: Profile
   onAdd: () => void
   onMovie: (e: Entry) => void
   onLibrary: () => void
+  onRatingSelect: (rating: number) => void
 }) {
   const s = stats(entries)
   const [period, setPeriod] = useState('6')
@@ -210,7 +286,7 @@ export function Dashboard({
     .slice(0, 5)
   const dist = Array.from({ length: 11 }, (_, i) => ({
     score: String(i),
-    Оценки: s.rated.filter((e) => Math.round(e.rating!) === i).length,
+    Оценки: s.rated.filter((e) => ratingBucket(e.rating) === i).length,
   }))
   const cards = [
     { label: 'Фильмов просмотрено', value: s.movies, icon: Film, color: 'violet' },
@@ -370,15 +446,23 @@ export function Dashboard({
           </div>
           <Star size={20} className="muted" />
         </div>
-        <div className="chart small-chart">
+        <div className="chart small-chart rating-chart-interactive">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={dist} margin={{ left: -25, right: 10 }}>
+            <BarChart
+              data={dist}
+              margin={{ left: -25, right: 10 }}
+              onClick={(state) => {
+                const selected = dist.find((d) => d.score === String(state?.activeLabel))
+                if (selected) onRatingSelect(Number(selected.score))
+              }}
+            >
               <CartesianGrid vertical={false} stroke="#292d36" strokeDasharray="3 5" />
               <XAxis
                 dataKey="score"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: '#878d9d', fontSize: 12 }}
+                interval={0}
+                tick={<RatingAxisTick onSelect={onRatingSelect} />}
               />
               <YAxis
                 allowDecimals={false}
@@ -386,7 +470,15 @@ export function Dashboard({
                 tickLine={false}
                 tick={{ fill: '#878d9d', fontSize: 12 }}
               />
-              <Tooltip contentStyle={tooltipStyle} />
+              <Tooltip
+                cursor={<RatingChartOutline />}
+                contentStyle={tooltipStyle}
+                itemStyle={{ color: '#c8cbd6' }}
+                labelStyle={{ color: '#f6f4f0' }}
+                labelFormatter={(score) => `Оценка ${score}`}
+                formatter={(count) => [count, 'Работ']}
+                wrapperStyle={{ pointerEvents: 'none' }}
+              />
               <Bar isAnimationActive={false} dataKey="Оценки" radius={[5, 5, 0, 0]}>
                 {dist.map((d, i) => (
                   <Cell key={i} fill={i >= 7 ? '#a398ff' : '#51596f'} />
@@ -407,6 +499,8 @@ export function Library({
   onAdd,
   onMovie,
   readOnly = false,
+  ratingFilter = null,
+  onRatingFilterChange,
 }: {
   entries: Entry[]
   title: string
@@ -414,6 +508,8 @@ export function Library({
   onAdd?: () => void
   onMovie: (entry: Entry) => void
   readOnly?: boolean
+  ratingFilter?: number | null
+  onRatingFilterChange?: (rating: number | null) => void
 }) {
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
@@ -426,6 +522,7 @@ export function Library({
           (e) =>
             (type === 'all' || e.media.type === type) &&
             (filter === 'all' || e.status === filter) &&
+            (ratingFilter === null || ratingBucket(e.rating) === ratingFilter) &&
             [e.media.title, e.media.creator, ...e.media.genres]
               .join(' ')
               .toLowerCase()
@@ -438,14 +535,18 @@ export function Library({
               ? a.media.title.localeCompare(b.media.title, 'ru')
               : b.updated_at.localeCompare(a.updated_at)
         ),
-    [entries, query, type, filter, sort]
+    [entries, query, type, filter, sort, ratingFilter]
   )
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>{title}</h1>
-          <p>{subtitle || 'Твоя коллекция фильмов и сериалов'}</p>
+          <p>
+            {ratingFilter !== null
+              ? `Оценка ${ratingFilter} из 10 · округление до целого балла`
+              : subtitle || 'Твоя коллекция фильмов и сериалов'}
+          </p>
         </div>
         {onAdd && (
           <button className="primary" onClick={onAdd}>
@@ -479,6 +580,22 @@ export function Library({
           <option value="watching">Смотрю</option>
           <option value="planned">В планах</option>
         </select>
+        {onRatingFilterChange && (
+          <select
+            aria-label="Оценка"
+            value={ratingFilter === null ? 'all' : String(ratingFilter)}
+            onChange={(event) =>
+              onRatingFilterChange(event.target.value === 'all' ? null : Number(event.target.value))
+            }
+          >
+            <option value="all">Все оценки</option>
+            {Array.from({ length: 11 }, (_, rating) => (
+              <option key={rating} value={rating}>
+                Оценка: {rating}
+              </option>
+            ))}
+          </select>
+        )}
         <select aria-label="Порядок" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="recent">Сначала новые</option>
           <option value="rating">По оценке</option>
