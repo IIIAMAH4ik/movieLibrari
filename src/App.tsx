@@ -71,7 +71,17 @@ function errorText(error: unknown) {
   return 'Произошла ошибка. Попробуйте ещё раз.'
 }
 
-function Auth({ close, onMessage }: { close: () => void; onMessage: (s: string) => void }) {
+function Auth({
+  close,
+  onMessage,
+  inline = false,
+  notice,
+}: {
+  close: () => void
+  onMessage: (s: string) => void
+  inline?: boolean
+  notice?: string
+}) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -96,6 +106,10 @@ function Auth({ close, onMessage }: { close: () => void; onMessage: (s: string) 
         })
         if (error) throw error
         onMessage(data.session ? 'Аккаунт создан' : 'Проверь почту и подтверди регистрацию.')
+        if (inline && !data.session) {
+          setMode('login')
+          setPassword('')
+        }
         close()
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password })
@@ -109,8 +123,14 @@ function Auth({ close, onMessage }: { close: () => void; onMessage: (s: string) 
       setBusy(false)
     }
   }
-  return (
-    <Modal title={mode === 'login' ? 'Вход в CineStats' : 'Создать аккаунт'} onClose={close}>
+  const title = mode === 'login' ? 'Вход в CineStats' : 'Создать аккаунт'
+  const content = (
+    <>
+      {inline && notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
       {!supabase ? (
         <>
           <p className="notice">
@@ -188,6 +208,29 @@ function Auth({ close, onMessage }: { close: () => void; onMessage: (s: string) 
           </form>
         </>
       )}
+    </>
+  )
+
+  if (inline) {
+    return (
+      <section
+        className="modal"
+        style={{ maxHeight: 'none', overflow: 'visible' }}
+        aria-labelledby="auth-heading"
+      >
+        <div className="modal-header">
+          <h1 id="auth-heading" style={{ fontSize: '20px', letterSpacing: '-.3px' }}>
+            {title}
+          </h1>
+        </div>
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <Modal title={title} onClose={close}>
+      {content}
     </Modal>
   )
 }
@@ -577,28 +620,13 @@ export default function App() {
     return (
       <main
         style={{
-          minHeight: '100vh',
+          minHeight: '100dvh',
           display: 'grid',
           placeItems: 'center',
           padding: '20px',
         }}
       >
-        <section
-          className="panel"
-          style={{ width: '100%', maxWidth: '420px', textAlign: 'center' }}
-        >
-          <h1>CineStats</h1>
-
-          <p style={{ margin: '20px 0' }}>Войди в свой аккаунт, чтобы открыть медиатеку.</p>
-
-          {notice && <p className="notice">{notice}</p>}
-
-          <button className="primary full" onClick={() => setAuth(true)}>
-            Войти / Зарегистрироваться
-          </button>
-        </section>
-
-        {auth && <Auth close={closeAuth} onMessage={setNotice} />}
+        <Auth inline close={closeAuth} onMessage={setNotice} notice={notice} />
       </main>
     )
   }
