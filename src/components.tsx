@@ -24,7 +24,7 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
-import { formatRating, statusLabels, today, round } from './types'
+import { formatRating, statusForMedia, statusLabels, today, round } from './types'
 import { demoMedia } from './demo'
 import { searchCatalog, searchTmdb, resolveCatalogMedia } from './db'
 
@@ -576,7 +576,7 @@ export function Library({
         .filter(
           (e) =>
             (type === 'all' || e.media.type === type) &&
-            (filter === 'all' || e.status === filter) &&
+            (filter === 'all' || statusForMedia(e.media.type, e.status) === filter) &&
             (ratingFilter === null || ratingBucket(e.rating) === ratingFilter) &&
             [e.media.title, e.media.creator, ...e.media.genres]
               .join(' ')
@@ -624,7 +624,14 @@ export function Library({
             ['movie', 'Фильмы'],
             ['tv', 'Сериалы'],
           ].map(([v, l]) => (
-            <button key={v} className={v === type ? 'active' : ''} onClick={() => setType(v)}>
+            <button
+              key={v}
+              className={v === type ? 'active' : ''}
+              onClick={() => {
+                setType(v)
+                if (v === 'movie' && filter === 'watching') setFilter('all')
+              }}
+            >
               {l}
             </button>
           ))}
@@ -632,7 +639,7 @@ export function Library({
         <select aria-label="Статус" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="all">Все статусы</option>
           <option value="watched">Просмотрено</option>
-          <option value="watching">Смотрю</option>
+          {type !== 'movie' && <option value="watching">Смотрю</option>}
           <option value="planned">В планах</option>
         </select>
         {onRatingFilterChange && (
@@ -745,7 +752,7 @@ export function EntryEditor({
   const [fields, setFields] = useState<EntryFields>(
     initial
       ? {
-          status: initial.status,
+          status: statusForMedia(initial.media.type, initial.status),
           rating: initial.rating,
           watched_date: initial.watched_date,
           review: initial.review,
@@ -825,20 +832,22 @@ export function EntryEditor({
 
   function applyMedia(m: Media) {
     const match = existing.find(e => e.media.id === m.id || e.media.catalog_key === m.catalog_key)
-    setMedia(authenticated ? m : match?.media ?? m)
+    const selectedMedia = authenticated ? m : match?.media ?? m
+    setMedia(selectedMedia)
     if (match) {
       setFields({
-        status: match.status,
+        status: statusForMedia(selectedMedia.type, match.status),
         rating: match.rating,
         watched_date: match.watched_date,
         review: match.review,
         favorite: match.favorite,
       })
     } else {
+      const status = statusForMedia(selectedMedia.type, defaultStatus)
       setFields({
-        status: defaultStatus,
+        status,
         rating: null,
-        watched_date: defaultStatus === 'watched' ? today() : null,
+        watched_date: status === 'watched' ? today() : null,
         review: '',
         favorite: false,
       })
@@ -894,9 +903,11 @@ export function EntryEditor({
     setBusy(true)
     setError('')
     try {
+      const status = statusForMedia(media.type, fields.status)
       await onSave(media, {
         ...fields,
-        watched_date: fields.status === 'watched' ? fields.watched_date : null,
+        status,
+        watched_date: status === 'watched' ? fields.watched_date : null,
       })
       onClose()
     } catch (err: any) {
@@ -1071,19 +1082,22 @@ export function EntryEditor({
             Статус
             <select
               value={fields.status}
-              onChange={(e) =>
+              onChange={(e) => {
+                const status = statusForMedia(media.type, e.target.value as Status)
                 setFields((f) => ({
                   ...f,
-                  status: e.target.value as Status,
-                  watched_date: e.target.value === 'watched' ? f.watched_date || today() : null,
+                  status,
+                  watched_date: status === 'watched' ? f.watched_date || today() : null,
                 }))
-              }
+              }}
             >
-              {Object.entries(statusLabels).map(([v, l]) => (
-                <option value={v} key={v}>
-                  {l}
-                </option>
-              ))}
+              {Object.entries(statusLabels)
+                .filter(([v]) => media.type === 'tv' || v !== 'watching')
+                .map(([v, l]) => (
+                  <option value={v} key={v}>
+                    {l}
+                  </option>
+                ))}
             </select>
           </label>
           <label>
@@ -1198,7 +1212,7 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
         </div>
       </div>
       <p>
-        <span className="muted">Статус:</span> {statusLabels[entry.status]}
+        <span className="muted">Статус:</span> {statusLabels[statusForMedia(entry.media.type, entry.status)]}
       </p>
       {entry.watched_date && (
         <p>
