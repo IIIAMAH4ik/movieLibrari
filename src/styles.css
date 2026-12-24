@@ -36,3 +36,31 @@
 .favorite-toggle[aria-checked="true"] svg {
   fill: currentColor;
 }
+
+/* Interactive rating distribution: no solid hover background. */
+.rating-chart-interactive .recharts-wrapper {
+  cursor: pointer;
+}
+
+.rating-chart-outline {
+  vector-effect: non-scaling-stroke;
+}
+
+.rating-axis-tick {
+  cursor: pointer;
+  outline: none;
+}
+
+.rating-axis-tick text {
+  fill: #878d9d;
+}
+
+.rating-axis-tick:hover text,
+.rating-axis-tick:focus-visible text {
+  fill: #c5b9ff;
+}
+
+.rating-axis-tick:focus-visible rect {
+  stroke: #a398ff;
+  stroke-width: 1.5;
+}
