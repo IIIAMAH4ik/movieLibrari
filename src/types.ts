@@ -12,6 +12,12 @@ export type Profile = {id: string; username: string; display_name: string; bio: 
 export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'|'favorite'>
 export type Page = 'dashboard'|'library'|'planned'|'favorites'|'people'|'compare'|'settings'
 export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
+
+// Старые записи фильмов со статусом ‘Смотрю’ считаем запланированными.
+export function statusForMedia(type: MediaType, status: Status): Status {
+  return type === 'movie' && status === 'watching' ? 'planned' : status
+}
+
 export const round = (n:number) => Math.round(n*10)/10
 export const formatRating = (n:number|null) => n===null?'—':n.toFixed(1).replace('.',',')
 export const today = () => new Date().toLocaleDateString('sv-SE')
