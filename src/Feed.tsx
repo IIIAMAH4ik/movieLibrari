@@ -3,18 +3,24 @@ import {
   BookOpen, ChevronDown, Heart, MessageCircle, PenLine, RefreshCw,
   Search, Star, Trash2, Trophy, UsersRound, Film, Lock, Check, UserPlus,
 } from 'lucide-react'
-import { Avatar, Modal, Poster, MediaExtras } from './components'
+import { Avatar, Modal, Poster, MediaExtras, MediaShareButton } from './components'
+import { fetchMediaExtras } from './db'
 import {
   addComment, COMMENT_PAGE_SIZE, deleteComment, deleteReview, feedError,
-  FEED_PAGE_SIZE, fetchComments, fetchFeed, saveReview, setReaction,
+  FEED_PAGE_SIZE, fetchComments, fetchFeed, fetchReviewStats, saveReview, setReaction,
 } from './feedDb'
-import type { FeedComment, FeedMode, FeedPost, ReviewDraft } from './feedDb'
+import type { FeedComment, FeedMode, FeedPost, ReviewDraft, ReviewStats } from './feedDb'
 import type { Entry, Media, Profile } from './types'
 import { formatRating } from './types'
 
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 })
+const reviewPlural = new Intl.PluralRules('ru-RU')
+function reviewCountLabel(count: number) {
+  const form = reviewPlural.select(count)
+  return form === 'one' ? 'рецензия' : form === 'few' ? 'рецензии' : 'рецензий'
+}
 function dateLabel(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '' : dateFormatter.format(date)
@@ -250,9 +256,49 @@ function MediaDetail({ media, onClose }: { media: Media; onClose: () => void }) 
   )
 }
 
-function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted }: {
+// The existing details endpoint also supplies one wide backdrop. Only request
+// it near the viewport, reuse the shared details cache, and fall back to a
+// normal poster when the film has no backdrop (or the network is unavailable).
+function ReviewBackdrop({ media, onClick }: { media: Media; onClick: () => void }) {
+  const cover = useRef<HTMLButtonElement>(null)
+  const [backdrop, setBackdrop] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    let started = false
+    let observer: IntersectionObserver | undefined
+    setBackdrop(null)
+    const load = () => {
+      if (cancelled || started) return
+      started = true
+      observer?.disconnect()
+      void fetchMediaExtras(media).then(data => {
+        const src = data.backdrop
+        if (!cancelled && typeof src === 'string' &&
+            /^https:\/\/image\.tmdb\.org\/t\/p\/w780\/[A-Za-z0-9_.-]+$/.test(src)) setBackdrop(src)
+      }).catch(() => { /* Poster remains available. */ })
+    }
+    if (cover.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) load()
+      }, { rootMargin: '200px 0px' })
+      observer.observe(cover.current)
+    } else load()
+    return () => { cancelled = true; observer?.disconnect() }
+  }, [media.catalog_key, media.type])
+  return (
+    <button ref={cover} type="button" className="review-blog-cover" onClick={onClick}
+      aria-label={'Открыть карточку: ' + media.title}>
+      {backdrop ? <img className="review-blog-backdrop" src={backdrop}
+        alt="" loading="lazy" decoding="async" onError={() => setBackdrop(null)} />
+        : <div className="review-blog-cover-fallback"><Poster media={media} /></div>}
+    </button>
+  )
+}
+
+function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted, blog = false, onEngagement }: {
   post: FeedPost; me: Profile; onProfile: (p: Profile) => void; onTop: (p: Profile) => void
   onMedia: (m: Media) => void; onEdit: (p: FeedPost) => void; onDeleted: () => void
+  blog?: boolean; onEngagement?: () => void
 }) {
   const [liked, setLiked] = useState(post.liked)
   const [likes, setLikes] = useState(post.likes)
@@ -272,6 +318,7 @@ function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted }: {
       const result = await setReaction(post.id, !liked)
       setLiked(result.liked)
       setLikes(result.likes)
+      onEngagement?.()
     } catch (e) { setError(feedError(e)) }
     finally { setBusy(false) }
   }
@@ -288,6 +335,55 @@ function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted }: {
   const typeLabel = post.kind === 'review' ? 'Рецензия'
     : post.kind === 'top' ? 'Обновление топа'
       : post.action === 'rated' ? 'Новая оценка' : 'Просмотрено'
+  const textAndActions = <>
+      {post.kind === 'review' && (post.spoiler && !revealed ? (
+        <button className="feed-spoiler" type="button" onClick={() => setRevealed(true)}>
+          <Lock size={17} /> Рецензия содержит спойлеры <span>Показать</span>
+        </button>
+      ) : <p className="feed-review-text">{post.body}</p>)}
+      <div className="feed-post-actions">
+        <button type="button" className={'feed-action' + (liked ? ' liked' : '')}
+          aria-label={liked ? 'Убрать реакцию' : 'Нравится'} aria-pressed={liked}
+          disabled={busy} onClick={() => void react()}>
+          <Heart size={19} fill={liked ? 'currentColor' : 'none'} /> {likes}
+        </button>
+        <button type="button" className={'feed-action' + (thread ? ' active' : '')}
+          aria-label="Комментарии" aria-expanded={thread} onClick={() => setThread(v => !v)}>
+          <MessageCircle size={19} /> {comments}
+        </button>
+        {own && post.kind === 'review' && <>
+          <span className="feed-action-spacer" />
+          {blog && post.media && <MediaShareButton media={post.media} />}
+          <button type="button" className="feed-action" disabled={busy || !me.is_public}
+            onClick={() => onEdit(post)} title="Редактировать рецензию" aria-label="Редактировать рецензию"><PenLine size={17} /></button>
+          <button type="button" className="feed-action" disabled={busy} onClick={() => void remove()}
+            title="Удалить рецензию" aria-label={confirm ? 'Подтвердить удаление рецензии' : 'Удалить рецензию'}>
+            {confirm ? 'Удалить?' : <Trash2 size={17} />}
+          </button>
+        </>}
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {thread && <CommentThread key={post.id} post={post} me={me} onProfile={onProfile}
+        onCount={delta => { setComments(n => Math.max(0, n + delta)); onEngagement?.() }} />}
+  </>
+  if (blog && post.kind === 'review') return (
+    <article className="panel feed-post review-blog-post">
+      {post.media && <ReviewBackdrop key={post.media.catalog_key} media={post.media} onClick={() => onMedia(post.media!)} />}
+      <div className="review-blog-content">
+        <time className="review-blog-date" dateTime={post.created_at}>
+          {new Date(post.created_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}
+        </time>
+        {post.media && <div className="review-blog-title-row">
+          <div>
+            <button type="button" className="review-blog-title" onClick={() => onMedia(post.media!)}>{post.media.title}</button>
+            <p className="muted small">{post.media.year || '—'} · {post.media.type === 'movie' ? 'Фильм' : 'Сериал'}</p>
+          </div>
+          {post.rating !== null && <span className="feed-rating"><Star size={15} fill="currentColor" /> {formatRating(post.rating)}</span>}
+        </div>}
+        {textAndActions}
+      </div>
+    </article>
+  )
   return (
     <article className="panel feed-post">
       <header className="feed-post-header">
@@ -312,42 +408,16 @@ function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted }: {
       {post.kind === 'top' && <button className="secondary feed-top" type="button" onClick={() => onTop(post.author)}>
         <Trophy size={20} /> Открыть топ
       </button>}
-      {post.kind === 'review' && (post.spoiler && !revealed ? (
-        <button className="feed-spoiler" type="button" onClick={() => setRevealed(true)}>
-          <Lock size={17} /> Рецензия содержит спойлеры <span>Показать</span>
-        </button>
-      ) : <p className="feed-review-text">{post.body}</p>)}
-      <div className="feed-post-actions">
-        <button type="button" className={'feed-action' + (liked ? ' liked' : '')}
-          aria-label={liked ? 'Убрать реакцию' : 'Нравится'} aria-pressed={liked}
-          disabled={busy} onClick={() => void react()}>
-          <Heart size={19} fill={liked ? 'currentColor' : 'none'} /> {likes}
-        </button>
-        <button type="button" className={'feed-action' + (thread ? ' active' : '')}
-          aria-label="Комментарии" aria-expanded={thread} onClick={() => setThread(v => !v)}>
-          <MessageCircle size={19} /> {comments}
-        </button>
-        {own && post.kind === 'review' && <>
-          <span className="feed-action-spacer" />
-          <button type="button" className="feed-action" disabled={busy || !me.is_public}
-            onClick={() => onEdit(post)} title="Редактировать рецензию" aria-label="Редактировать рецензию"><PenLine size={17} /></button>
-          <button type="button" className="feed-action" disabled={busy} onClick={() => void remove()}
-            title="Удалить рецензию" aria-label={confirm ? 'Подтвердить удаление рецензии' : 'Удалить рецензию'}>
-            {confirm ? 'Удалить?' : <Trash2 size={17} />}
-          </button>
-        </>}
-      </div>
-      {error && <p className="error" role="alert">{error}</p>}
-      {thread && <CommentThread key={post.id} post={post} me={me} onProfile={onProfile}
-        onCount={delta => setComments(n => Math.max(0, n + delta))} />}
+      {textAndActions}
     </article>
   )
 }
 
-export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, onSettings, author }: {
+export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, onSettings, author,
+  mineOnly = false, onMyReviews }: {
   me: Profile; entries: Entry[]; authenticated: boolean; onPeople: () => void
   onProfile: (p: Profile) => void; onTop: (p: Profile) => void; onSettings: () => void
-  author?: Profile
+  author?: Profile; mineOnly?: boolean; onMyReviews?: () => void
 }) {
   const [mode, setMode] = useState<FeedMode>('following')
   const [posts, setPosts] = useState<FeedPost[]>([])
@@ -356,8 +426,11 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
   const [hasMore, setHasMore] = useState(false)
   const [composer, setComposer] = useState<FeedPost | 'new' | null>(null)
   const [media, setMedia] = useState<Media | null>(null)
+  const [reviewStats, setReviewStats] = useState<ReviewStats | null>(null)
+  const [statsVersion, setStatsVersion] = useState(0)
   const request = useRef(0)
-  const activeMode = author ? 'profile' : mode
+  const activeMode = mineOnly ? 'mine' : author ? 'profile' : mode
+  const refreshStats = () => setStatsVersion(n => n + 1)
   async function load(append = false) {
     if (!authenticated) return
     const id = ++request.current
@@ -380,6 +453,14 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
     void load()
     return () => { request.current++ }
   }, [activeMode, author?.id, me.id, authenticated])
+  useEffect(() => {
+    if (!mineOnly || !authenticated) return
+    let cancelled = false
+    void fetchReviewStats().then(result => {
+      if (!cancelled) setReviewStats(result)
+    }).catch(() => { if (!cancelled) setReviewStats(null) })
+    return () => { cancelled = true }
+  }, [mineOnly, authenticated, me.id, statsVersion])
   function changeMode(next: FeedMode) {
     if (next === mode) return
     request.current++
@@ -391,15 +472,38 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
   }
   function saved() {
     setComposer(null)
-    if (mode === 'mine') void load()
+    if (mineOnly || mode === 'mine') { void load(); refreshStats() }
+    else if (onMyReviews) onMyReviews()
     else changeMode('mine')
   }
   if (!authenticated) return <div className="panel feed-empty"><UsersRound size={28} />
-    <h3>Лента доступна после входа</h3><button className="secondary" onClick={onSettings}>Войти</button></div>
+    <h3>{mineOnly ? 'Рецензии доступны после входа' : 'Лента доступна после входа'}</h3><button className="secondary" onClick={onSettings}>Войти</button></div>
 
   return (
-    <section className="feed-page">
-      {!author && <>
+    <section className={'feed-page' + (mineOnly ? ' review-blog-page' : '')}>
+      {mineOnly && <>
+        <div className="page-heading feed-heading review-blog-heading">
+          <h1>Мои рецензии</h1>
+          <button className="primary" type="button" disabled={!me.is_public}
+            onClick={() => setComposer('new')}><PenLine size={17} /> Написать рецензию</button>
+        </div>
+        <div className="review-blog-author">
+          <Avatar profile={me} size={60} />
+          <div className="review-blog-author-name">
+            <h2>{me.display_name}</h2>
+            {reviewStats && <div className="review-blog-stats">
+              <span><strong>{reviewStats.reviews}</strong> <span>{reviewCountLabel(reviewStats.reviews)}</span></span>
+              <span aria-label={'Отметок «Нравится»: ' + reviewStats.likes}><Heart size={14} aria-hidden="true" /> <strong>{reviewStats.likes}</strong></span>
+              <span aria-label={'Комментариев: ' + reviewStats.comments}><MessageCircle size={14} aria-hidden="true" /> <strong>{reviewStats.comments}</strong></span>
+            </div>}
+          </div>
+          <button className="icon-button feed-refresh" type="button" title="Обновить рецензии"
+            aria-label="Обновить рецензии" disabled={loading} onClick={() => { void load(); refreshStats() }}><RefreshCw size={18} /></button>
+        </div>
+        {!me.is_public && <p className="notice">Профиль закрыт. Рецензии видны только тебе. <button type="button"
+          className="text-button" onClick={onSettings}>Настройки</button></p>}
+      </>}
+      {!mineOnly && !author && <>
         <div className="page-heading feed-heading">
           <div><h1>Лента</h1><p>Рецензии и активность твоих подписок.</p></div>
           <button className="primary" type="button" disabled={!me.is_public}
@@ -409,7 +513,7 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
           className="text-button" onClick={onSettings}>Настройки</button></p>}
         <div className="feed-toolbar">
           <div className="people-tabs feed-tabs" aria-label="Фильтр ленты">
-            {([['following', 'Подписки'], ['reviews', 'Рецензии'], ['mine', 'Мои рецензии']] as const).map(([id, text]) => (
+            {([['following', 'Подписки'], ['reviews', 'Рецензии']] as const).map(([id, text]) => (
               <button type="button" key={id} className={mode === id ? 'people-tab-active' : ''}
                 aria-pressed={mode === id} onClick={() => changeMode(id)}>{text}</button>
             ))}
@@ -419,7 +523,9 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
         </div>
       </>}
       {posts.map(post => <PostCard post={post} key={post.id + ':' + post.updated_at} me={me}
-        onProfile={onProfile} onTop={onTop} onMedia={setMedia} onEdit={setComposer} onDeleted={() => void load()} />)}
+        blog={mineOnly} onEngagement={mineOnly ? refreshStats : undefined}
+        onProfile={onProfile} onTop={onTop} onMedia={setMedia} onEdit={setComposer}
+        onDeleted={() => { void load(); if (mineOnly) refreshStats() }} />)}
       {error && <div className="panel feed-load-error"><p className="error" role="alert">{error}</p>
         <button type="button" className="secondary" onClick={() => void load()}>Повторить</button></div>}
       {loading && <p className="loading" role="status">Загрузка…</p>}
