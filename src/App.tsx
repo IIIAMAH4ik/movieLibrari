@@ -1292,7 +1292,7 @@ export default function App() {
           authenticated={authenticated}
         />
       )}
-      {read && <ReadEntry entry={read} onClose={closeRead} />}
+      {read && <ReadEntry entry={read} onClose={closeRead} authenticated={authenticated} />}
       {reset && (
         <Modal title="Сбросить демоданные?" onClose={() => setReset(false)}>
           <p>Все изменения локальной демонстрационной коллекции будут удалены.</p>
