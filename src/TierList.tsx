@@ -111,6 +111,48 @@ function sameTarget(a: Target | null, b: Target | null) {
   return a === b || (a !== null && b !== null && a.tier === b.tier && a.beforeId === b.beforeId)
 }
 
+/** Public profile: display placed works only, in the owner's saved order.
+ *  Deliberately has no edit state, drag handlers, drop zones, or write callback. */
+export function PublicTierList({ entries, onMovie }: {
+  entries: Entry[]
+  onMovie: (entry: Entry) => void
+}) {
+  const rows = TOP_TIERS.map(tier => ({ tier, list: tierEntries(entries, tier) }))
+  const count = rows.reduce((sum, row) => sum + row.list.length, 0)
+
+  return (
+    <div className="top-page top-readonly">
+      <div className="page-heading top-heading">
+        <div><h1>Топ</h1></div>
+        <div className="top-heading-actions">
+          <span className="muted" role="status">В топе: {count}</span>
+        </div>
+      </div>
+      {count === 0 ? (
+        <div className="panel public-top-empty muted">Пользователь пока не составил топ.</div>
+      ) : (
+        <div className="top-board" aria-label="Уровни топа пользователя">
+          {rows.map(({ tier, list }) => (
+            <section className="top-row" key={tier} aria-label={'Уровень ' + tier}>
+              <div className="top-tier-label" data-level={tier}>{tier}</div>
+              <div className="top-row-items">
+                {list.map(entry => (
+                  <button key={entry.id} type="button" className="top-card top-card-view"
+                    title={labelFor(entry)} aria-label={'Открыть карточку: ' + labelFor(entry)}
+                    draggable={false} onClick={() => onMovie(entry)}>
+                    <div className="top-card-image"><Poster media={entry.media} /></div>
+                  </button>
+                ))}
+                {!list.length && <span className="top-empty-line" aria-hidden="true" />}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function TierList({ entries, onMove }: {
   entries: Entry[]
   onMove: (move: TopMove) => Promise<void>
