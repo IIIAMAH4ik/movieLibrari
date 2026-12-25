@@ -27,6 +27,7 @@ import {
   Check,
   Copy,
   MessageCircle,
+  Trophy,
 } from 'lucide-react'
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
@@ -1409,6 +1410,7 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
 export function People({
   profiles,
   onOpen,
+  onOpenTop,
   onCompare,
   onMessage,
   messageBusyId,
@@ -1418,6 +1420,7 @@ export function People({
 }: {
   profiles: Profile[]
   onOpen: (p: Profile) => void
+  onOpenTop?: (p: Profile) => void
   onCompare: (p: Profile) => void
   onMessage?: (p: Profile) => void
   messageBusyId?: string | null
@@ -1428,7 +1431,7 @@ export function People({
   const [query, setQuery] = useState('')
   const list = profiles.filter(
     (p) =>
-      p.id !== me.id &&
+      p.id !== me.id && p.is_public &&
       [p.display_name, p.bio].join(' ').toLowerCase().includes(query.toLowerCase())
   )
   return (
@@ -1463,6 +1466,9 @@ export function People({
             <button className="secondary" onClick={() => onOpen(p)}>
               Открыть медиатеку
             </button>
+            {onOpenTop && <button className="secondary" onClick={() => onOpenTop(p)}>
+              <Trophy size={16} /> Открыть топ
+            </button>}
             {onMessage && <button className="secondary person-message" disabled={Boolean(messageBusyId)} onClick={() => onMessage(p)}>
               <MessageCircle size={16} /> {messageBusyId === p.id ? 'Открытие…' : 'Написать'}
             </button>}
