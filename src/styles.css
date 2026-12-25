@@ -3020,7 +3020,65 @@ footer span {
 }
 
 /* Film detail extras — native horizontal scrolling, small CDN thumbnails. */
-.modal.media-details-modal { width: min(100%, 680px); }
+.modal.media-details-modal { width: min(100%, 820px); }
+.media-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  min-width: 0;
+}
+.media-hero > .media-hero-poster {
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 2 / 3;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.media-hero-poster img { object-fit: contain; }
+.media-hero-copy { display: grid; align-content: start; gap: 15px; min-width: 0; }
+.media-hero-heading { display: grid; gap: 6px; min-width: 0; }
+.media-hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.media-hero-title-row h3 {
+  flex: 1 1 150px;
+  min-width: 0;
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -.5px;
+  overflow-wrap: anywhere;
+}
+.media-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.media-hero-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.media-hero-overview { color: var(--text-soft); line-height: 1.65; overflow-wrap: anywhere; }
+.media-hero-controls {
+  display: grid;
+  gap: 14px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.media-hero-controls .rating-buttons button { padding-inline: 0; min-width: 0; }
+.media-hero-controls .rating-controls { flex-wrap: wrap; }
+.media-hero-controls .rating-controls input { width: 0; min-width: 90px; }
+.media-hero-controls .rating-controls .text-button { flex-shrink: 0; }
+.media-hero-watched-date { margin-top: 16px; }
+
+/* Preserve the poster-left layout on phones, but give the synopsis and
+   editable controls the full width so ten rating buttons remain usable. */
+@media (max-width: 700px) {
+  .media-hero { grid-template-columns: minmax(0, 44%) minmax(0, 1fr); gap: 12px; }
+  .media-hero-copy { display: contents; }
+  .media-hero-heading { align-self: center; }
+  .media-hero-title-row h3 { flex-basis: 100%; font-size: 18px; letter-spacing: -.2px; }
+  .media-hero-meta { font-size: 12px; }
+  .media-hero-overview, .media-hero-controls { grid-column: 1 / -1; }
+  .media-hero-controls { padding-top: 12px; }
+}
 .media-extras {
   display: grid;
   gap: 23px;
@@ -3141,4 +3199,3 @@ footer span {
   .extra-related-card { flex-basis: 102px; }
   .extra-rail { gap: 9px; }
 }
-
