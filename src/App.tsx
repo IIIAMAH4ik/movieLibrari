@@ -590,6 +590,7 @@ export default function App() {
   const profiles = authenticated ? cloudPeople : samplePeople
   const [defaultStatus, setDefaultStatus] = useState<Status>('watched')
   const [theme, setTheme] = useState<ThemeName>(readTheme)
+  const [pendingFavorites, setPendingFavorites] = useState<Record<string, boolean>>({})
   const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark')
 
   useEffect(() => {
@@ -633,6 +634,7 @@ export default function App() {
     setCompareEntries([])
     setEdit(undefined)
     setRead(null)
+    setPendingFavorites({})
     if (!session?.user.id) {
       setCloudEntries([])
       setCloudProfile(null)
@@ -685,67 +687,66 @@ export default function App() {
   }
 
   async function save(media: Media, fields: EntryFields) {
+    const existing = entries.find(e => e.media.catalog_key === media.catalog_key)
+    if (existing && pendingFavorites[existing.id] !== undefined) {
+      throw new Error('Дождись сохранения избранного.')
+    }
     if (authenticated) {
       const e = await saveEntry(me.id, media, fields)
       setCloudEntries((prev) => [e, ...prev.filter((p) => p.id !== e.id)])
     } else {
-      const prev = guestEntries.find((e) => e.media.catalog_key === media.catalog_key)
-      const e: Entry = {
-        ...fields,
-        id: prev?.id ?? crypto.randomUUID(),
-        media_id: media.id,
-        user_id: me.id,
-        media,
-        updated_at: new Date().toISOString(),
-        top_tier: fields.status === 'watched' ? prev?.top_tier ?? null : null,
-        top_position: fields.status === 'watched' ? prev?.top_position ?? null : null,
-      }
-      setGuestEntries((old) => [e, ...old.filter((p) => p.media.catalog_key !== media.catalog_key)])
+      setGuestEntries((old) => {
+        const prev = old.find(e => e.media.catalog_key === media.catalog_key)
+        const e: Entry = {
+          ...fields,
+          favorite: prev?.favorite ?? false,
+          id: prev?.id ?? crypto.randomUUID(),
+          media_id: media.id,
+          user_id: me.id,
+          media,
+          updated_at: new Date().toISOString(),
+          top_tier: fields.status === 'watched' ? prev?.top_tier ?? null : null,
+          top_position: fields.status === 'watched' ? prev?.top_position ?? null : null,
+        }
+        return [e, ...old.filter(p => p.media.catalog_key !== media.catalog_key)]
+      })
     }
     setNotice('Сохранено в медиатеке.')
   }
 
-  async function saveFavorite(media: Media, favorite: boolean) {
-    const existing = entries.find(e =>
-      e.media.id === media.id || e.media.catalog_key === media.catalog_key
-    )
-    let addedToWatchlist = !existing && favorite
-    if (authenticated) {
-      const updated = await saveEntryFavorite(me.id, media, favorite, existing?.id)
-      addedToWatchlist = addedToWatchlist && updated.status === 'planned'
-      setCloudEntries(current => current.some(e => e.id === updated.id)
-        ? current.map(e => e.id === updated.id ? updated : e)
-        : [updated, ...current])
-    } else {
-      const newEntry: Entry = {
-        id: crypto.randomUUID(),
-        user_id: me.id,
-        media_id: media.id,
-        media,
-        status: 'planned',
-        rating: null,
-        watched_date: null,
-        review: '',
-        favorite,
-        updated_at: new Date().toISOString(),
-        top_tier: null,
-        top_position: null,
+  async function toggleFavorite(entry: Entry) {
+    // Only the owner's ordinary movie cards can change a favorite flag.
+    const current = entries.find(e => e.id === entry.id && e.user_id === me.id)
+    if (!current || pendingFavorites[current.id] !== undefined) return
+    const favorite = !current.favorite
+    setPendingFavorites(pending => ({ ...pending, [current.id]: favorite }))
+    try {
+      if (authenticated) {
+        const updated = await saveEntryFavorite(me.id, current.media, favorite, current.id)
+        setCloudEntries(previous => previous.map(e =>
+          e.id === updated.id && e.user_id === me.id ? { ...e, favorite: updated.favorite } : e
+        ))
+      } else {
+        setGuestEntries(previous => previous.map(e =>
+          e.id === current.id ? { ...e, favorite } : e
+        ))
       }
-      setGuestEntries(current => {
-        const match = current.find(e =>
-          e.media.id === media.id || e.media.catalog_key === media.catalog_key
-        )
-        return match
-          ? current.map(e => e.id === match.id ? { ...e, favorite } : e)
-          : favorite ? [newEntry, ...current] : current
+      setNotice(favorite ? 'Добавлено в избранное.' : 'Удалено из избранного.')
+    } catch (error) {
+      setNotice('Не удалось изменить избранное. Попробуй ещё раз.')
+      console.warn('Favorite update failed:', errorText(error))
+    } finally {
+      // The confirmed entry remains unchanged on failure, so the heart rolls back.
+      setPendingFavorites(pending => {
+        const next = { ...pending }
+        delete next[current.id]
+        return next
       })
     }
-    setNotice(favorite
-      ? addedToWatchlist ? 'Добавлено в избранное и в планы.' : 'Добавлено в избранное.'
-      : 'Удалено из избранного.')
   }
 
   async function del(id: string) {
+    if (pendingFavorites[id] !== undefined) throw new Error('Дождись сохранения избранного.')
     if (authenticated) {
       await removeEntry(id)
       setCloudEntries((prev) => prev.filter((e) => e.id !== id))
@@ -957,6 +958,8 @@ export default function App() {
                   profile={me}
                   onAdd={openAdd}
                   onMovie={setEdit}
+                  onFavorite={toggleFavorite}
+                  pendingFavorites={pendingFavorites}
                   onLibrary={() => navigate('library')}
                   onRatingSelect={(rating) => navigate('library', rating)}
                 />
@@ -970,6 +973,8 @@ export default function App() {
                   onRatingFilterChange={setRatingFilter}
                   onAdd={openAdd}
                   onMovie={setEdit}
+                  onFavorite={toggleFavorite}
+                  pendingFavorites={pendingFavorites}
                 />
               )}
               {page === 'planned' && (
@@ -980,6 +985,8 @@ export default function App() {
                   subtitle="Список будущих и текущих просмотров"
                   onAdd={openAdd}
                   onMovie={setEdit}
+                  onFavorite={toggleFavorite}
+                  pendingFavorites={pendingFavorites}
                 />
               )}
               {page === 'favorites' && (
@@ -990,6 +997,8 @@ export default function App() {
                   subtitle="Фильмы и сериалы, которые хочется сохранить"
                   onAdd={openAdd}
                   onMovie={setEdit}
+                  onFavorite={toggleFavorite}
+                  pendingFavorites={pendingFavorites}
                 />
               )}
               {page === 'top' && (
@@ -1075,7 +1084,6 @@ export default function App() {
           defaultStatus={defaultStatus}
           onClose={closeEdit}
           onSave={save}
-          onFavorite={saveFavorite}
           onDelete={del}
           existing={entries}
           authenticated={authenticated}
