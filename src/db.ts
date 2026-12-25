@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AvatarChange, Entry, EntryFields, Media, Profile, TopMove, TopPlacement } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, MediaExtrasData, Profile, TopMove, TopPlacement } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -304,4 +304,42 @@ export async function resolveCatalogMedia(media: Media): Promise<Media> {
 export async function seedCatalogPage(page: number): Promise<number> {
   const { processed } = await invokeCatalog<{ processed: number }>({ action: 'seed', page })
   return processed
+}
+
+// A short in-memory cache prevents repeated requests when reopening the same film.
+// No TMDB keys, additional catalogue rows or images are stored on the client disk.
+const extrasCache = new Map<string, { expires: number; details: MediaExtrasData }>()
+const extrasPending = new Map<string, Promise<MediaExtrasData>>()
+const EXTRAS_LIMIT = 48
+const EXTRAS_TTL = 15 * 60_000
+
+export function fetchMediaExtras(media: Pick<Media, 'catalog_key' | 'type'>): Promise<MediaExtrasData> {
+  const key = media.type + ':' + media.catalog_key
+  const cached = extrasCache.get(key)
+  if (cached) {
+    extrasCache.delete(key)
+    if (cached.expires > Date.now()) {
+      extrasCache.set(key, cached)
+      return Promise.resolve(cached.details)
+    }
+  }
+  const pending = extrasPending.get(key)
+  if (pending) return pending
+  const request = invokeCatalog<{ details: MediaExtrasData }>({
+    action: 'details', key: media.catalog_key, type: media.type,
+  }).then(({ details }) => {
+    if (!details || typeof details.available !== 'boolean' ||
+        !Array.isArray(details.cast) || !Array.isArray(details.crew) || !Array.isArray(details.similar)) {
+      throw new Error('Не удалось получить дополнительные сведения.')
+    }
+    extrasCache.set(key, { expires: Date.now() + (details.available ? EXTRAS_TTL : 120_000), details })
+    while (extrasCache.size > EXTRAS_LIMIT) {
+      const oldest = extrasCache.keys().next().value
+      if (oldest === undefined) break
+      extrasCache.delete(oldest)
+    }
+    return details
+  }).finally(() => extrasPending.delete(key))
+  extrasPending.set(key, request)
+  return request
 }
