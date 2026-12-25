@@ -26,6 +26,7 @@ import {
   Forward,
   Check,
   Copy,
+  MessageCircle,
 } from 'lucide-react'
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
@@ -1409,12 +1410,18 @@ export function People({
   profiles,
   onOpen,
   onCompare,
+  onMessage,
+  messageBusyId,
+  showHeading = true,
   me,
   demo,
 }: {
   profiles: Profile[]
   onOpen: (p: Profile) => void
   onCompare: (p: Profile) => void
+  onMessage?: (p: Profile) => void
+  messageBusyId?: string | null
+  showHeading?: boolean
   me: Profile
   demo: boolean
 }) {
@@ -1426,12 +1433,12 @@ export function People({
   )
   return (
     <>
-      <div className="page-heading">
+      {showHeading && <div className="page-heading">
         <div>
           <h1>Пользователи</h1>
           <p>Знакомься с чужими коллекциями и сравнивай оценки.</p>
         </div>
-      </div>
+      </div>}
       {demo && (
         <p className="notice">
           Демонстрационные профили. Реальные пользователи появятся после подключения Supabase.
@@ -1456,6 +1463,9 @@ export function People({
             <button className="secondary" onClick={() => onOpen(p)}>
               Открыть медиатеку
             </button>
+            {onMessage && <button className="secondary person-message" disabled={Boolean(messageBusyId)} onClick={() => onMessage(p)}>
+              <MessageCircle size={16} /> {messageBusyId === p.id ? 'Открытие…' : 'Написать'}
+            </button>}
             <button className="text-button" onClick={() => onCompare(p)}>
               Сравнить оценки
             </button>
