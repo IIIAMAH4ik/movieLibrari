@@ -930,6 +930,41 @@ export function Modal({
   )
 }
 
+// Shared hero for opened movie/TV cards. Compact search and catalogue cards
+// continue to use their existing poster sizes.
+export function MediaHero({ media, children, actions, showMissingOverview = false }: {
+  media: Media
+  children?: React.ReactNode
+  actions?: React.ReactNode
+  showMissingOverview?: boolean
+}) {
+  const metadata = [
+    media.year || '—',
+    media.type === 'movie' ? 'Фильм' : 'Сериал',
+    media.runtime ? media.runtime + ' мин.' : null,
+  ].filter(Boolean).join(' · ')
+  return (
+    <div className="media-hero">
+      <Poster media={media} className="media-hero-poster" />
+      <div className="media-hero-copy">
+        <div className="media-hero-heading">
+          <div className="media-hero-title-row">
+            <h3>{media.title}</h3>
+            {actions && <div className="media-hero-actions">{actions}</div>}
+          </div>
+          <p className="media-hero-meta">{metadata}</p>
+          {media.genres.length > 0 && <p className="media-hero-meta">{media.genres.join(' · ')}</p>}
+          {media.creator && <p className="media-hero-meta">{media.creator}</p>}
+        </div>
+        {(media.overview || showMissingOverview) && (
+          <p className="media-hero-overview">{media.overview || 'Описание отсутствует.'}</p>
+        )}
+        {children && <div className="media-hero-controls">{children}</div>}
+      </div>
+    </div>
+  )
+}
+
 export function EntryEditor({
   initial,
   defaultStatus,
@@ -1250,17 +1285,7 @@ export function EntryEditor({
       )}
       {media && (
         <form className="form-grid" onSubmit={save}>
-          <div className="selected-media">
-            <Poster media={media} />
-            <div>
-              <h3>{media.title}</h3>
-              <p>
-                {media.year || '—'} · {media.type === 'movie' ? 'Фильм' : 'Сериал'}
-              </p>
-              <p>{media.genres.join(' · ')}</p>
-              {media.creator && <p>{media.creator}</p>}
-              {media.runtime && <p>{media.runtime} мин.</p>}
-            </div>
+          <MediaHero media={media} actions={<>
             <MediaShareButton media={media} />
             {!initial && (
               <button
@@ -1273,66 +1298,66 @@ export function EntryEditor({
                 <X size={18} />
               </button>
             )}
-          </div>
-          {media.overview && <p className="muted small">{media.overview}</p>}
-          <label>
-            Статус
-            <select
-              value={fields.status}
-              onChange={(e) => {
-                const status = statusForMedia(media.type, e.target.value as Status)
-                setFields((f) => ({
-                  ...f,
-                  status,
-                  watched_date: status === 'watched' ? f.watched_date || today() : null,
-                }))
-              }}
-            >
-              {Object.entries(statusLabels)
-                .filter(([v]) => media.type === 'tv' || v !== 'watching')
-                .map(([v, l]) => (
-                  <option value={v} key={v}>
-                    {l}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Оценка{' '}
-            <span className="rating-big">
-              {formatRating(fields.rating)} {fields.rating !== null && '/ 10'}
-            </span>
-            <div className="rating-buttons">
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                <button
-                  type="button"
-                  key={n}
-                  className={(fields.rating ?? 0) >= n ? 'rated' : ''}
-                  onClick={() => setFields((f) => ({ ...f, rating: n }))}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-            <div className="rating-controls">
-              <input
-                aria-label="Точная оценка"
-                type="range"
-                min="1"
-                max="10"
-                step=".1"
-                value={Math.max(1, fields.rating ?? 1)}
-                onChange={(e) => setFields((f) => ({ ...f, rating: Number(e.target.value) }))}
-              />
-              <button
-                className="text-button"
-                type="button"
-                onClick={() => setFields((f) => ({ ...f, rating: null }))}
+          </>}>
+            <label>
+              Статус
+              <select
+                value={fields.status}
+                onChange={(e) => {
+                  const status = statusForMedia(media.type, e.target.value as Status)
+                  setFields((f) => ({
+                    ...f,
+                    status,
+                    watched_date: status === 'watched' ? f.watched_date || today() : null,
+                  }))
+                }}
               >
-                Убрать оценку
-              </button>
-            </div>
-          </label>
+                {Object.entries(statusLabels)
+                  .filter(([v]) => media.type === 'tv' || v !== 'watching')
+                  .map(([v, l]) => (
+                    <option value={v} key={v}>
+                      {l}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Оценка{' '}
+              <span className="rating-big">
+                {formatRating(fields.rating)} {fields.rating !== null && '/ 10'}
+              </span>
+              <div className="rating-buttons">
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                  <button
+                    type="button"
+                    key={n}
+                    className={(fields.rating ?? 0) >= n ? 'rated' : ''}
+                    onClick={() => setFields((f) => ({ ...f, rating: n }))}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <div className="rating-controls">
+                <input
+                  aria-label="Точная оценка"
+                  type="range"
+                  min="1"
+                  max="10"
+                  step=".1"
+                  value={Math.max(1, fields.rating ?? 1)}
+                  onChange={(e) => setFields((f) => ({ ...f, rating: Number(e.target.value) }))}
+                />
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() => setFields((f) => ({ ...f, rating: null }))}
+                >
+                  Убрать оценку
+                </button>
+              </div>
+            </label>
+          </MediaHero>
           <MediaExtras key={media.catalog_key} media={media} enabled={authenticated} />
           {fields.status === 'watched' && (
             <label>
@@ -1386,32 +1411,20 @@ export function ReadEntry({ entry, onClose, authenticated = false }: {
 }) {
   return (
     <Modal title={entry.media.title} onClose={onClose} mediaDetails>
-      <div className="selected-media">
-        <Poster media={entry.media} />
-        <div>
-          <h3>{entry.media.title}</h3>
-          <p>
-            {entry.media.year || '—'} · {entry.media.type === 'movie' ? 'Фильм' : 'Сериал'}
-          </p>
-          <p>{entry.media.genres.join(' · ')}</p>
-          {entry.media.creator && <p>{entry.media.creator}</p>}
-          {entry.media.runtime && <p>{entry.media.runtime} мин.</p>}
-          <div className="rating-big">
-            <Star size={17} /> {formatRating(entry.rating)} / 10
-          </div>
-        </div>
-        <MediaShareButton media={entry.media} />
-      </div>
-      <p>
-        <span className="muted">Статус:</span> {statusLabels[statusForMedia(entry.media.type, entry.status)]}
-      </p>
-      {entry.watched_date && (
+      <MediaHero media={entry.media} actions={<MediaShareButton media={entry.media} />}>
         <p>
+          <span className="muted">Статус:</span> {statusLabels[statusForMedia(entry.media.type, entry.status)]}
+        </p>
+        <div className="rating-big">
+          <Star size={17} /> {formatRating(entry.rating)} {entry.rating !== null && '/ 10'}
+        </div>
+      </MediaHero>
+      <MediaExtras key={entry.media.catalog_key} media={entry.media} enabled={authenticated} />
+      {entry.watched_date && (
+        <p className="media-hero-watched-date">
           <span className="muted">Дата просмотра:</span> {entry.watched_date}
         </p>
       )}
-      {entry.media.overview && <p className="muted">{entry.media.overview}</p>}
-      <MediaExtras key={entry.media.catalog_key} media={entry.media} enabled={authenticated} />
     </Modal>
   )
 }
