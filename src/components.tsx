@@ -30,7 +30,7 @@ import {
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
 import { demoMedia } from './demo'
-import { searchCatalog, searchTmdb, resolveCatalogMedia } from './db'
+import { searchCatalog, searchTmdb, resolveCatalogMedia, downloadAvatar } from './db'
 
 const localPosters = new Set([
   '1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
@@ -70,10 +70,44 @@ export function Poster({ media, className = '' }: { media: Media; className?: st
   )
 }
 
-export function Avatar({ profile, size = 36 }: { profile: Profile; size?: number }) {
+export function Avatar({
+  profile, size = 36, previewUrl,
+}: {
+  profile: Profile
+  size?: number
+  previewUrl?: string | null
+}) {
+  const path = profile.avatar_path
+  const [downloaded, setDownloaded] = useState<{ path: string; url: string } | null>(null)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    setDownloaded(null)
+    if (!path || previewUrl !== undefined) return
+    let cancelled = false
+    let objectUrl: string | undefined
+    downloadAvatar(path)
+      .then(blob => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(blob)
+        setDownloaded({ path, url: objectUrl })
+      })
+      .catch(() => { /* Missing or private image: show initials. */ })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [path, previewUrl])
+
+  const source = previewUrl !== undefined
+    ? previewUrl
+    : downloaded?.path === path ? downloaded?.url : null
+  const initials = (profile.display_name.trim() || 'К').slice(0, 2).toUpperCase()
   return (
     <div className="avatar" style={{ width: size, height: size, fontSize: size * 0.36 }}>
-      {(profile.display_name.trim() || 'К').slice(0, 2).toUpperCase()}
+      {source && failedUrl !== source ? (
+        <img src={source} alt="" onError={() => setFailedUrl(source)} />
+      ) : initials}
     </div>
   )
 }
