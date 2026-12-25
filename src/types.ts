@@ -1,5 +1,9 @@
 export type MediaType = 'movie' | 'tv'
 export type Status = 'watched' | 'watching' | 'planned'
+export const TOP_TIERS = ['S+', 'S', 'A', 'B', 'C', 'D', 'F'] as const
+export type TopTier = typeof TOP_TIERS[number]
+export type TopMove = { entryId: string; tier: TopTier | null; beforeId: string | null }
+export type TopPlacement = { entry_id: string; top_tier: TopTier | null; top_position: number | null }
 export type Media = {
   id: string; catalog_key: string; title: string; type: MediaType; year: number | null
   poster: string | null; genres: string[]; runtime: number | null; overview: string; creator: string
@@ -7,6 +11,7 @@ export type Media = {
 export type Entry = {
   id: string; user_id: string; media_id: string; status: Status; rating: number | null
   watched_date: string | null; review: string; favorite: boolean; updated_at: string; media: Media
+  top_tier?: TopTier | null; top_position?: number | null
 }
 export type Profile = {
   id: string
@@ -20,7 +25,7 @@ export type Profile = {
 // undefined = unchanged, null = removed, Blob = a new prepared JPEG.
 export type AvatarChange = Blob | null | undefined
 export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'|'favorite'>
-export type Page = 'dashboard'|'library'|'planned'|'favorites'|'people'|'compare'|'settings'
+export type Page = 'dashboard'|'library'|'planned'|'favorites'|'top'|'people'|'compare'|'settings'
 export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
 
 // Старые записи фильмов со статусом ‘Смотрю’ считаем запланированными.
