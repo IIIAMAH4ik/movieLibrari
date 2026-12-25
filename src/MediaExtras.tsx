@@ -144,11 +144,9 @@ export function MediaExtras({ media, enabled }: { media: Media; enabled: boolean
 
   return (
     <div className="media-extras">
-      {cast.length > 0 && <Rail title="В ролях">
-        {cast.slice(0, 12).map(person => <PersonCard key={person.id} person={person} />)}
-      </Rail>}
-      {crew.length > 0 && <Rail title="Съёмочная группа">
-        {crew.slice(0, 10).map(person => <PersonCard key={person.id} person={person} />)}
+      {(cast.length > 0 || crew.length > 0) && <Rail title="Актёры и съёмочная группа">
+        {cast.slice(0, 12).map(person => <PersonCard key={`cast-${person.id}`} person={person} />)}
+        {crew.slice(0, 10).map(person => <PersonCard key={`crew-${person.id}`} person={person} />)}
       </Rail>}
       {similar.length > 0 && <>
         <Rail title={media.type === 'movie' ? 'Похожие фильмы' : 'Похожие сериалы'}>
