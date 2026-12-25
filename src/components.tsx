@@ -338,9 +338,13 @@ const tooltipStyle = {
   fontSize: 12,
 }
 
-// The chart and the library must group decimal ratings in exactly the same way.
+const RATING_SCORES = Array.from({ length: 10 }, (_, i) => i + 1)
+
+// Chart and library share the same 1–10 categories. Leave unrated and legacy
+// out-of-range scores out of the distribution, without changing stored data.
 function ratingBucket(rating: number | null): number | null {
-  return rating === null ? null : Math.round(rating)
+  return rating === null || !Number.isFinite(rating) || rating < 1 || rating > 10
+    ? null : Math.round(rating)
 }
 
 function RatingChartOutline({
@@ -419,7 +423,7 @@ function RatingAxisTick({
 }) {
   if (payload === undefined) return null
   const rating = Number(payload.value)
-  if (!Number.isInteger(rating) || rating < 0 || rating > 10) return null
+  if (!RATING_SCORES.includes(rating)) return null
   return (
     <g
       className={rating === hoveredRating ? 'rating-axis-tick rating-axis-tick--active' : 'rating-axis-tick'}
@@ -506,9 +510,9 @@ export function Dashboard({
     )
     .slice(0, 5)
   const dist = useMemo(
-    () => Array.from({ length: 11 }, (_, i) => ({
-      score: String(i),
-      Оценки: entries.filter((e) => ratingBucket(e.rating) === i).length,
+    () => RATING_SCORES.map(rating => ({
+      score: String(rating),
+      Оценки: entries.filter((e) => ratingBucket(e.rating) === rating).length,
     })),
     [entries]
   )
@@ -677,7 +681,7 @@ export function Dashboard({
         <div className="panel-head">
           <div>
             <h2>Распределение оценок</h2>
-            <p>{s.rated.length} оценённых работ · округление до целого балла</p>
+            <p>{dist.reduce((sum, d) => sum + d.Оценки, 0)} оценённых работ · округление до целого балла</p>
           </div>
           <Star size={20} className="muted" />
         </div>
@@ -719,8 +723,8 @@ export function Dashboard({
                 wrapperStyle={{ pointerEvents: 'none' }}
               />
               <Bar isAnimationActive={false} dataKey="Оценки" radius={[5, 5, 0, 0]}>
-                {dist.map((d, i) => (
-                  <Cell key={i} fill={i >= 7 ? 'var(--chart-primary)' : 'var(--chart-low)'} />
+                {dist.map((d) => (
+                  <Cell key={d.score} fill={Number(d.score) >= 7 ? 'var(--chart-primary)' : 'var(--chart-low)'} />
                 ))}
               </Bar>
             </BarChart>
@@ -834,12 +838,13 @@ export function Library({
           <select
             aria-label="Оценка"
             value={ratingFilter === null ? 'all' : String(ratingFilter)}
-            onChange={(event) =>
-              onRatingFilterChange(event.target.value === 'all' ? null : Number(event.target.value))
-            }
+            onChange={(event) => {
+              const rating = Number(event.target.value)
+              onRatingFilterChange(RATING_SCORES.includes(rating) ? rating : null)
+            }}
           >
             <option value="all">Все оценки</option>
-            {Array.from({ length: 11 }, (_, rating) => (
+            {RATING_SCORES.map(rating => (
               <option key={rating} value={rating}>
                 Оценка: {rating}
               </option>
@@ -1309,10 +1314,10 @@ export function EntryEditor({
               <input
                 aria-label="Точная оценка"
                 type="range"
-                min="0"
+                min="1"
                 max="10"
                 step=".1"
-                value={fields.rating ?? 0}
+                value={Math.max(1, fields.rating ?? 1)}
                 onChange={(e) => setFields((f) => ({ ...f, rating: Number(e.target.value) }))}
               />
               <button
