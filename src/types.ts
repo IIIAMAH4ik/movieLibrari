@@ -8,7 +8,17 @@ export type Entry = {
   id: string; user_id: string; media_id: string; status: Status; rating: number | null
   watched_date: string | null; review: string; favorite: boolean; updated_at: string; media: Media
 }
-export type Profile = {id: string; username: string; display_name: string; bio: string; is_public: boolean}
+export type Profile = {
+  id: string
+  username: string
+  display_name: string
+  bio: string
+  is_public: boolean
+  avatar_path?: string | null
+}
+
+// undefined = unchanged, null = removed, Blob = a new prepared JPEG.
+export type AvatarChange = Blob | null | undefined
 export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'|'favorite'>
 export type Page = 'dashboard'|'library'|'planned'|'favorites'|'people'|'compare'|'settings'
 export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
