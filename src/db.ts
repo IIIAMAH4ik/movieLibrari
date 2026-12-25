@@ -8,13 +8,15 @@ export const superConfigured = Boolean(url?.startsWith('https://') && key)
 export const supabase = superConfigured ? createClient(url!, key!) : null
 export const entrySelect = '*, media:media_catalog(*)'
 
-export async function fetchEntries(id: string): Promise<Entry[]> {
+export async function fetchEntries(id: string, publicOnly = false): Promise<Entry[]> {
   if (!supabase) return []
   const entries: Entry[] = []
   const pageSize = 500
   // Large libraries (including the tier-list pool) must not stop at the API row limit.
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await supabase.from('entries')
+    const { data, error } = publicOnly
+      ? await supabase.rpc('social_public_entries', { p_owner: id, p_offset: offset, p_limit: pageSize })
+      : await supabase.from('entries')
       .select(entrySelect).eq('user_id', id)
       .order('updated_at', { ascending: false }).order('id')
       .range(offset, offset + pageSize - 1)
@@ -195,10 +197,11 @@ async function cleanupAvatar(id: string, path: string | null | undefined) {
 export async function updateProfile(profile: Profile, avatarChange?: AvatarChange): Promise<Profile> {
   if (!supabase) throw new Error('База не подключена')
   const { id, username, display_name, bio, is_public } = profile
-  const fields: Pick<Profile, 'username' | 'display_name' | 'bio' | 'is_public' | 'avatar_path' | 'allow_messages'> = {
+  const fields: Pick<Profile, 'username' | 'display_name' | 'bio' | 'is_public' | 'avatar_path' | 'allow_messages' | 'share_activity'> = {
     username, display_name, bio, is_public,
   }
   if (profile.allow_messages !== undefined) fields.allow_messages = profile.allow_messages
+  if (profile.share_activity !== undefined) fields.share_activity = profile.share_activity
   let previous: string | null = null
   let uploaded: string | null = null
 
