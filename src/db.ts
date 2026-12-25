@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AvatarChange, Entry, EntryFields, Media, Profile } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, Profile, TopMove, TopPlacement } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -10,10 +10,31 @@ export const entrySelect = '*, media:media_catalog(*)'
 
 export async function fetchEntries(id: string): Promise<Entry[]> {
   if (!supabase) return []
-  const { data, error } = await supabase.from('entries')
-    .select(entrySelect).eq('user_id', id).order('updated_at', { ascending: false })
+  const entries: Entry[] = []
+  const pageSize = 500
+  // Large libraries (including the tier-list pool) must not stop at the API row limit.
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from('entries')
+      .select(entrySelect).eq('user_id', id)
+      .order('updated_at', { ascending: false }).order('id')
+      .range(offset, offset + pageSize - 1)
+    if (error) throw error
+    const page = (data ?? []) as unknown as Entry[]
+    entries.push(...page)
+    if (page.length < pageSize) return entries
+  }
+}
+
+export async function moveTopEntry(move: TopMove): Promise<TopPlacement[]> {
+  if (!supabase) throw new Error('База не подключена')
+  const { data, error } = await supabase.rpc('move_top_entry', {
+    p_entry_id: move.entryId,
+    p_tier: move.tier,
+    p_before_id: move.beforeId,
+  })
   if (error) throw error
-  return (data ?? []) as unknown as Entry[]
+  if (!Array.isArray(data)) throw new Error('Не удалось получить сохранённый топ.')
+  return data as TopPlacement[]
 }
 
 export async function fetchProfiles(): Promise<Profile[]> {
