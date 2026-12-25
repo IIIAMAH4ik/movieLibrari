@@ -3199,3 +3199,144 @@ footer span {
   .extra-related-card { flex-basis: 102px; }
   .extra-rail { gap: 9px; }
 }
+
+/* Film for tonight — solo shortlist and random choice. */
+.sidebar { overflow-y: auto; overscroll-behavior-y: contain; }
+.sidebar > .brand, .sidebar > .nav-section, .sidebar > nav, .sidebar-bottom { flex-shrink: 0; }
+.watch-picker-page { max-width: 980px; margin-inline: auto; min-width: 0; }
+.watch-picker-heading { margin-bottom: 20px; }
+.watch-restart { flex-shrink: 0; }
+.watch-swipe-view, .watch-result {
+  display: grid;
+  justify-items: center;
+  gap: 15px;
+  min-width: 0;
+}
+.watch-progress { width: min(100%, 340px); display: grid; gap: 9px; }
+.watch-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.watch-count { white-space: nowrap; }
+.watch-progress progress {
+  width: 100%; height: 5px; background: var(--surface-soft); color: var(--accent);
+  border: 0; border-radius: 999px; overflow: hidden; appearance: none;
+}
+.watch-progress progress::-webkit-progress-bar { background: var(--surface-soft); border-radius: 999px; }
+.watch-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.watch-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+.watch-card-stage { width: 100%; min-width: 0; display: flex; justify-content: center; overflow: hidden; padding: 5px 8px 8px; }
+.watch-swipe-card {
+  width: min(100%, 320px, 44vh);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  box-shadow: 0 8px 24px var(--shadow-soft);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  animation: watch-appear .2s ease-out;
+  transition: transform .18s ease-out;
+}
+.watch-swipe-card.is-dragging { cursor: grabbing; transition: none; }
+.watch-poster-wrap { position: relative; }
+.watch-poster-wrap .poster { aspect-ratio: 2 / 3; }
+.watch-poster-wrap img { pointer-events: none; }
+.watch-swipe-label {
+  position: absolute;
+  top: 14px; left: 14px;
+  display: flex; align-items: center; gap: 5px;
+  font-size: 13px; font-weight: 700;
+  padding: 9px 11px; border-radius: 8px;
+  background: var(--control); color: var(--text);
+  box-shadow: 0 3px 12px var(--shadow-soft);
+  pointer-events: none;
+}
+.watch-swipe-label.keep { background: var(--accent); color: var(--accent-ink); left: auto; right: 14px; }
+.watch-card-caption { padding: 14px 15px; display: grid; gap: 5px; text-align: center; }
+.watch-card-caption h2 { font-size: 20px; overflow-wrap: anywhere; }
+.watch-card-caption p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.watch-vote-actions { display: flex; justify-content: center; align-items: center; gap: 44px; }
+.watch-vote {
+  display: grid; justify-items: center; gap: 7px;
+  padding: 0 6px; background: none; color: var(--text-soft); font-size: 12px; min-width: 90px;
+}
+.watch-vote > span {
+  width: 60px; height: 60px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--line-strong);
+  background: var(--panel); color: var(--text-subtle);
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.watch-vote.keep > span { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.watch-vote.skip:hover > span { border-color: var(--accent); background: var(--surface-soft); color: var(--text); }
+.watch-vote.keep:hover > span { background: var(--accent-hover); }
+.watch-vote:active > span { transform: scale(.94); }
+.watch-gesture-hint { color: var(--muted); font-size: 12px; text-align: center; }
+.watch-keyboard-hint { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .watch-keyboard-hint { display: inline; }
+  .watch-touch-hint { display: none; }
+}
+.watch-swipe-footer { width: min(100%, 340px); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.watch-swipe-footer .secondary { min-height: 38px; }
+.watch-candidates { display: grid; gap: 18px; }
+.watch-candidate-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.watch-candidate-heading h2 { font-size: 21px; margin-bottom: 5px; }
+.watch-candidate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
+.watch-candidate { min-width: 0; }
+.watch-candidate .poster { border-radius: 9px; border: 1px solid var(--line); }
+.watch-candidate-caption { display: flex; align-items: flex-start; gap: 3px; margin-top: 7px; }
+.watch-candidate-caption > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.watch-candidate-caption strong { font-size: 13px; overflow-wrap: anywhere; }
+.watch-candidate-caption small { color: var(--muted); font-size: 11px; }
+.watch-candidate-caption .icon-button { flex-shrink: 0; padding: 4px; color: var(--text-subtle); }
+.watch-candidate-caption .icon-button:hover { color: var(--danger); }
+.watch-candidate-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.watch-candidate-actions .primary { margin-left: auto; }
+.watch-empty, .watch-rolling {
+  display: grid; justify-items: center; gap: 12px;
+  padding: 38px 20px; text-align: center;
+}
+.watch-empty > svg, .watch-rolling > svg { color: var(--accent); }
+.watch-empty p { max-width: 420px; }
+.watch-rolling { min-height: 270px; align-content: center; }
+.watch-rolling-icon { animation: watch-shuffle .65s ease-in-out infinite alternate; }
+.watch-result { gap: 20px; animation: watch-appear .25s ease-out; }
+.watch-result > h2 { font-size: 20px; color: var(--text-soft); }
+.watch-result-card { width: min(100%, 320px, 44vh); display: grid; text-align: center; gap: 6px; }
+.watch-result-card .poster { border: 1px solid var(--line-strong); border-radius: 15px; margin-bottom: 7px; }
+.watch-result-card h2 { font-size: 22px; overflow-wrap: anywhere; }
+.watch-result-card p { font-size: 13px; overflow-wrap: anywhere; }
+.watch-result-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+@keyframes watch-appear { from { opacity: .35; } to { opacity: 1; } }
+@keyframes watch-shuffle { from { transform: rotate(-15deg) scale(.93); } to { transform: rotate(15deg) scale(1.07); } }
+@media (max-width: 650px) {
+  .watch-picker-heading { gap: 10px; margin-bottom: 13px; }
+  .watch-picker-heading .watch-restart { min-height: 36px; padding: 8px 11px; }
+  .watch-swipe-view { gap: 11px; }
+  .watch-swipe-card, .watch-result-card { width: min(100%, 290px, 43vh); }
+  .watch-card-caption { padding: 11px 12px; }
+  .watch-card-caption h2 { font-size: 17px; }
+  .watch-vote-actions { gap: 26px; }
+  .watch-vote > span { width: 54px; height: 54px; }
+  .watch-candidate-grid { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 9px; }
+  .watch-candidate-actions .primary { width: 100%; justify-content: center; }
+  .watch-result-actions > button { flex: 1 1 140px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch-swipe-card, .watch-result, .watch-rolling-icon { animation: none; transition: none; }
+  .watch-vote > span { transition: none; }
+}
+
+/* The recommendation label is part of the caption, never over the poster. */
+.watch-recommendation {
+  color: var(--accent); display: inline-flex; gap: 5px; align-items: center;
+  justify-self: center; align-self: center; font-size: 11px; font-weight: 600;
+}
+.watch-source-count { text-align: center; font-size: 12px; color: var(--muted); }
+.watch-recommendation-notice {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px; margin-bottom: 16px; text-align: center; color: var(--muted); font-size: 13px;
+}
+.watch-winner-overview { max-width: 500px; line-height: 1.55; text-align: left; color: var(--text-soft); }
+.watch-result-actions a.primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
