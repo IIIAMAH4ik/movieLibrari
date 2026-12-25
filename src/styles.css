@@ -41,7 +41,7 @@
   --danger-bg: #41242D;
   --danger-border: #69424D;
   --danger-hover: #58303B;
-  --favorite: #244672;
+  --favorite: #97ACC8;
   --rating: #F2CF91;
   --rating-bg: #34322B;
   --poster-badge-bg: var(--rating-bg);
@@ -103,7 +103,7 @@
   --danger-bg: #FBE7E9;
   --danger-border: #E6B7BD;
   --danger-hover: #F3D2D8;
-  --favorite: #244672;
+  --favorite: #97ACC8;
   --rating: #75501C;
   --rating-bg: #F4E9D5;
   --poster-badge-bg: var(--rating-bg);
@@ -2171,10 +2171,9 @@ footer span {
     left: 5px;
     width: 26px;
     height: 27px;
-    border-radius: 6px;
-    background: var(--control);
-    color: var(--text);
-    border: 1px solid var(--line-strong);
+    /* Invisible hit area: keep touch dragging separate from page scrolling. */
+    opacity: 0;
+    pointer-events: auto;
     touch-action: none;
     cursor: grab;
     z-index: 1;
