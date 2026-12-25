@@ -837,29 +837,31 @@ export function Modal({
   onClose,
   children,
   wide = false,
+  closeDisabled = false,
 }: {
   title: string
   onClose: () => void
   children: React.ReactNode
   wide?: boolean
+  closeDisabled?: boolean
 }) {
   useEffect(() => {
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const f = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && !closeDisabled) onClose()
     }
     document.addEventListener('keydown', f)
     return () => {
       document.body.style.overflow = old
       document.removeEventListener('keydown', f)
     }
-  }, [onClose])
+  }, [onClose, closeDisabled])
   return (
     <div
       className="modal-overlay"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget && !closeDisabled) onClose()
       }}
     >
       <div
@@ -870,7 +872,7 @@ export function Modal({
       >
         <div className="modal-header">
           <h2>{title}</h2>
-          <button className="icon-button" onClick={onClose} aria-label="Закрыть">
+          <button className="icon-button" onClick={onClose} disabled={closeDisabled} aria-label="Закрыть">
             <X size={22} />
           </button>
         </div>
@@ -885,6 +887,7 @@ export function EntryEditor({
   defaultStatus,
   onClose,
   onSave,
+  onFavorite,
   onDelete,
   existing,
   authenticated,
@@ -893,6 +896,7 @@ export function EntryEditor({
   defaultStatus: Status
   onClose: () => void
   onSave: (m: Media, f: EntryFields) => Promise<void>
+  onFavorite: (m: Media, favorite: boolean) => Promise<void>
   onDelete?: (id: string) => Promise<void>
   existing: Entry[]
   authenticated: boolean
@@ -930,6 +934,7 @@ export function EntryEditor({
   const [runtime, setRuntime] = useState('')
   const [searched, setSearched] = useState(false)
   const [catalogNote, setCatalogNote] = useState('')
+  const [favoriteBusy, setFavoriteBusy] = useState(false)
 
   // Открываем готовую подборку из базы, даже до ввода названия.
   useEffect(() => {
@@ -1046,9 +1051,31 @@ export function EntryEditor({
     })
   }
 
+  async function toggleFavorite() {
+    if (!media || busy || favoriteBusy) return
+    const previous = fields.favorite
+    const next = !previous
+    setFavoriteBusy(true)
+    setError('')
+    setFields(f => ({ ...f, favorite: next }))
+    try {
+      await onFavorite(media, next)
+    } catch (err) {
+      setFields(f => ({ ...f, favorite: previous }))
+      const message = err && typeof err === 'object' && 'message' in err
+        ? String(err.message)
+        : ''
+      setError(message
+        ? 'Не удалось изменить избранное: ' + message
+        : 'Не удалось изменить избранное. Попробуй ещё раз.')
+    } finally {
+      setFavoriteBusy(false)
+    }
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault()
-    if (!media) return
+    if (!media || busy || favoriteBusy) return
     setBusy(true)
     setError('')
     try {
@@ -1067,7 +1094,7 @@ export function EntryEditor({
   }
 
   async function del() {
-    if (!initial || !onDelete) return
+    if (!initial || !onDelete || busy || favoriteBusy) return
     setBusy(true)
     try {
       await onDelete(initial.id)
@@ -1079,7 +1106,7 @@ export function EntryEditor({
     }
   }
   return (
-    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} wide>
+    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} closeDisabled={favoriteBusy} wide>
       {!media && !manual && (
         <>
           <form className="search-row" onSubmit={search}>
@@ -1221,6 +1248,7 @@ export function EntryEditor({
                 type="button"
                 className="icon-button"
                 onClick={() => setMedia(null)}
+                disabled={busy || favoriteBusy}
                 aria-label="Выбрать другое"
               >
                 <X size={18} />
@@ -1311,10 +1339,12 @@ export function EntryEditor({
             role="checkbox"
             aria-checked={fields.favorite}
             className="favorite-toggle"
-            onClick={() => setFields((f) => ({ ...f, favorite: !f.favorite }))}
+            onClick={toggleFavorite}
+            disabled={busy || favoriteBusy}
+            aria-busy={favoriteBusy}
           >
             <Heart size={20} aria-hidden="true" />
-            <span>В избранное</span>
+            <span>{favoriteBusy ? 'Сохранение…' : 'В избранное'}</span>
           </button>
           <div className="modal-actions">
             {initial && onDelete && (
@@ -1322,13 +1352,13 @@ export function EntryEditor({
                 className="danger"
                 type="button"
                 onClick={() => (confirmDelete ? del() : setConfirmDelete(true))}
-                disabled={busy}
+                disabled={busy || favoriteBusy}
               >
                 <Trash2 size={16} />
                 {confirmDelete ? 'Подтвердить удаление' : 'Удалить'}
               </button>
             )}
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || favoriteBusy}>
               {busy ? 'Сохранение…' : 'Сохранить'}
             </button>
           </div>
