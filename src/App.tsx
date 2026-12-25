@@ -36,7 +36,7 @@ import {
   ReadEntry,
   stats,
 } from './components'
-import { TierList, applyTopPlacements, moveTopLocally } from './TierList'
+import { TierList, PublicTierList, applyTopPlacements, moveTopLocally } from './TierList'
 import { ChatSync, MessagesPane } from './Chat'
 import { chatError, openChat } from './chatDb'
 import type { ChatSnapshot } from './chatDb'
@@ -608,6 +608,10 @@ export default function App() {
   const [chatBusyId, setChatBusyId] = useState<string | null>(null)
   const [chatInbox, setChatInbox] = useState<ChatSnapshot | null>(null)
   const [chatRefreshKey, setChatRefreshKey] = useState(0)
+  const [personView, setPersonView] = useState<'library' | 'top'>('library')
+  const [personBusy, setPersonBusy] = useState(false)
+  const [personError, setPersonError] = useState('')
+  const personRequest = useRef(0)
   const chatOwner = session?.user.id ?? ''
   const chatOwnerRef = useRef(chatOwner)
   chatOwnerRef.current = chatOwner
@@ -652,9 +656,8 @@ export default function App() {
     localStorage.setItem('cinestats-demo-profile-v1', JSON.stringify(guestProfile))
   }, [guestProfile])
   useEffect(() => {
-    setSelected(null)
+    closePerson()
     setOther(null)
-    setOtherEntries([])
     setCompareEntries([])
     setEdit(undefined)
     setRead(null)
@@ -701,7 +704,7 @@ export default function App() {
     setRatingFilter(p === 'library' ? rating : null)
     setPage(p)
     setMobile(false)
-    setSelected(null)
+    closePerson()
     window.scrollTo({ top: 0, behavior: 'instant' })
     if (p === 'people' && authenticated)
       fetchProfiles()
@@ -800,7 +803,7 @@ export default function App() {
       if (chatOwnerRef.current !== chatOwner) return
       setPage('people')
       setMobile(false)
-      setSelected(null)
+      closePerson()
       setPeopleTab('messages')
       setChatId(id)
       refreshChats()
@@ -825,24 +828,40 @@ export default function App() {
     setNotice('Фильм в твоей медиатеке.')
   }
 
-  async function openPerson(p: Profile) {
+  function closePerson() {
+    personRequest.current++
+    setSelected(null)
+    setOtherEntries([])
+    setPersonBusy(false)
+    setPersonError('')
+  }
+
+  async function openPerson(p: Profile, view: 'library' | 'top' = 'library') {
+    if (!p.is_public) return
+    const request = ++personRequest.current
+    const owner = chatOwner
+    const current = () => personRequest.current === request && chatOwnerRef.current === owner
     setPeopleTab('community')
+    setPersonView(view)
     setSelected(p)
     setOtherEntries([])
-    setOtherBusy(true)
+    setPersonBusy(true)
+    setPersonError('')
     setGlobalError('')
+    window.scrollTo({ top: 0, behavior: 'instant' })
     try {
-      setOtherEntries(authenticated ? await fetchEntries(p.id) : sampleEntries(p.id))
+      const result = authenticated ? await fetchEntries(p.id) : sampleEntries(p.id)
+      if (current()) setOtherEntries(result.filter(entry => entry.user_id === p.id))
     } catch (e) {
-      setGlobalError(errorText(e))
+      if (current()) setPersonError(errorText(e))
     } finally {
-      setOtherBusy(false)
+      if (current()) setPersonBusy(false)
     }
   }
 
   async function chooseCompare(p: Profile) {
     setPage('compare')
-    setSelected(null)
+    closePerson()
     setOther(p)
     setCompareEntries([])
     setOtherBusy(true)
@@ -1074,9 +1093,9 @@ export default function App() {
                     <div className="page-heading"><div><h1>Пользователи</h1></div></div>
                     <div className="people-tabs" aria-label="Разделы сообщества">
                       <button type="button" className={peopleTab === 'community' ? 'people-tab-active' : ''}
-                        aria-pressed={peopleTab === 'community'} onClick={() => { setPeopleTab('community'); setSelected(null) }}>Сообщество</button>
+                        aria-pressed={peopleTab === 'community'} onClick={() => { setPeopleTab('community'); closePerson() }}>Сообщество</button>
                       {authenticated && <button type="button" className={peopleTab === 'messages' ? 'people-tab-active' : ''}
-                        aria-pressed={peopleTab === 'messages'} onClick={() => { setPeopleTab('messages'); setSelected(null); refreshChats() }}>
+                        aria-pressed={peopleTab === 'messages'} onClick={() => { setPeopleTab('messages'); closePerson(); refreshChats() }}>
                         Сообщения {chatSnapshot.unread > 0 && <span className="chat-unread">{chatSnapshot.unread > 99 ? '99+' : chatSnapshot.unread}</span>}
                       </button>}
                     </div>
@@ -1087,7 +1106,7 @@ export default function App() {
                       onRefresh={refreshChats} onEntryAdded={onChatEntryAdded} />
                   ) : selected ? (
                     <>
-                      <button className="text-button back" onClick={() => setSelected(null)}>
+                      <button className="text-button back" onClick={closePerson}>
                         <ChevronLeft size={18} /> Все пользователи
                       </button>
                       <div className="profile-header panel">
@@ -1105,8 +1124,21 @@ export default function App() {
                           </button>
                         </div>
                       </div>
-                      {otherBusy ? (
-                        <div className="loading">Загрузка медиатеки…</div>
+                      <div className="segmented profile-view-tabs" aria-label="Коллекция пользователя">
+                        <button type="button" className={personView === 'library' ? 'active' : ''}
+                          aria-pressed={personView === 'library'} onClick={() => setPersonView('library')}>Медиатека</button>
+                        <button type="button" className={personView === 'top' ? 'active' : ''}
+                          aria-pressed={personView === 'top'} onClick={() => setPersonView('top')}><Trophy size={16} /> Топ</button>
+                      </div>
+                      {personBusy ? (
+                        <div className="loading">{personView === 'top' ? 'Загрузка топа…' : 'Загрузка медиатеки…'}</div>
+                      ) : personError ? (
+                        <div className="panel profile-load-error" role="alert">
+                          <span>{personError}</span>
+                          <button type="button" className="secondary" onClick={() => void openPerson(selected, personView)}>Повторить</button>
+                        </div>
+                      ) : personView === 'top' ? (
+                        <PublicTierList key={selected.id} entries={otherEntries} onMovie={setRead} />
                       ) : (
                         <Library key={selected.id} entries={otherEntries} title="Медиатека"
                           subtitle={stats(otherEntries).watched.length + ' просмотров · Средняя оценка ' + formatRating(stats(otherEntries).average)}
@@ -1114,7 +1146,7 @@ export default function App() {
                       )}
                     </>
                   ) : (
-                    <People profiles={profiles} me={me} onOpen={openPerson} onCompare={chooseCompare}
+                    <People profiles={profiles} me={me} onOpen={openPerson} onOpenTop={p => void openPerson(p, 'top')} onCompare={chooseCompare}
                       demo={!authenticated} showHeading={false} onMessage={authenticated ? writeTo : undefined} messageBusyId={chatBusyId} />
                   )}
                 </div>
