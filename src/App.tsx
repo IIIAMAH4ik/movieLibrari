@@ -62,6 +62,7 @@ type ThemeName = 'dark' | 'light'
 
 // Keep legacy storage keys so the rename preserves existing user preferences.
 const THEME_KEY = 'cinestats-theme'
+const BRAND_ICON_URL = import.meta.env.BASE_URL + 'mnemovel-icon.png'
 
 function readTheme(): ThemeName {
   try {
@@ -251,7 +252,8 @@ function Auth({
         style={{ maxHeight: 'none', overflow: 'visible' }}
         aria-labelledby="auth-heading"
       >
-        <div className="modal-header">
+        <div className="modal-header auth-brand-header">
+          <img className="auth-brand-icon" src={BRAND_ICON_URL} width={56} height={56} alt="" />
           <h1 id="auth-heading" style={{ fontSize: '20px', letterSpacing: '-.3px' }}>
             {title}
           </h1>
@@ -679,9 +681,7 @@ export default function App() {
       {mobile && <div className="mobile-shade" onClick={() => setMobile(false)} />}
       <aside className={'sidebar ' + (mobile ? 'mobile-open' : '')}>
         <button className="brand" onClick={() => navigate('dashboard')}>
-          <div className="brand-icon">
-            <Film size={21} strokeWidth={2.2} />
-          </div>
+          <img className="brand-icon" src={BRAND_ICON_URL} width={40} height={40} alt="" />
           <span>
             Mnemo<span>vel</span>
           </span>
