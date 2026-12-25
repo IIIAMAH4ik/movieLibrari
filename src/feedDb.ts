@@ -24,6 +24,7 @@ export type FeedComment = {
   created_at: string
 }
 export type ReviewDraft = { mediaId: string; body: string; spoiler: boolean; reviewId?: string }
+export type ReviewStats = { reviews: number; likes: number; comments: number }
 export const FEED_PAGE_SIZE = 20
 export const COMMENT_PAGE_SIZE = 50
 
@@ -52,6 +53,7 @@ export const fetchFeed = (mode: FeedMode, author?: string, before?: FeedPost) =>
     p_mode: mode, p_author: author ?? null,
     p_before_at: before?.updated_at ?? null, p_before_id: before?.id ?? null,
   })
+export const fetchReviewStats = () => rpc<ReviewStats>('social_my_review_stats')
 export const saveReview = (draft: ReviewDraft) =>
   rpc<string>('social_save_review', {
     p_media: draft.mediaId, p_body: draft.body.trim(), p_spoiler: draft.spoiler,
