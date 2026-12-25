@@ -25,6 +25,7 @@ import {
   MessageCircle,
   Rss,
   BookOpen,
+  Shuffle,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -41,6 +42,7 @@ import {
 import { TierList, PublicTierList, applyTopPlacements, moveTopLocally } from './TierList'
 import { ChatSync, MessagesPane } from './Chat'
 import { Feed, FollowButton } from './Feed'
+import { WatchPicker } from './WatchPicker'
 import { feedError, fetchFollowing, setFollow } from './feedDb'
 import { chatError, openChat } from './chatDb'
 import type { ChatSnapshot } from './chatDb'
@@ -68,6 +70,7 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'dashboard', label: 'Обзор', icon: BarChart3 },
   { id: 'library', label: 'Медиатека', icon: LibraryBig },
   { id: 'planned', label: 'Хочу посмотреть', icon: Bookmark },
+  { id: 'tonight', label: 'Фильм на вечер', icon: Shuffle },
   { id: 'favorites', label: 'Избранное', icon: Heart },
   { id: 'top', label: 'Мой Топ', icon: Trophy },
   { id: 'reviews', label: 'Мои рецензии', icon: BookOpen },
@@ -1002,7 +1005,7 @@ export default function App() {
         </button>
         <div className="nav-section">КОЛЛЕКЦИЯ</div>
         <nav>
-          {nav.slice(0, 6).map((n) => (
+          {nav.slice(0, 7).map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
@@ -1153,6 +1156,11 @@ export default function App() {
                   onFavorite={toggleFavorite}
                   pendingFavorites={pendingFavorites}
                 />
+              )}
+              {page === 'tonight' && (
+                <WatchPicker key={me.id} ownerId={me.id} entries={entries} authenticated={authenticated}
+                  onOpenEntry={setEdit} onWatchlist={() => navigate('planned')}
+                  keyboardEnabled={edit === undefined && !read && !auth && !reset} />
               )}
               {page === 'favorites' && (
                 <Library
