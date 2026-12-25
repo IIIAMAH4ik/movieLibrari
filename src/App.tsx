@@ -936,11 +936,11 @@ export default function App() {
         </nav>
         <div className="nav-section social-section">СООБЩЕСТВО</div>
         <nav>
-          {nav.slice(5, 7).map((n) => (
+          {nav.filter((n) => n.id === 'people').map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
-              className={page === n.id ? 'nav-active' : ''}
+              className={page === 'people' || page === 'compare' ? 'nav-active' : ''}
             >
               <n.icon size={19} />
               <span>{n.label}</span>
