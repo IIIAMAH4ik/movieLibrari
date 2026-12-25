@@ -20,6 +20,7 @@ export type Profile = {
   bio: string
   is_public: boolean
   avatar_path?: string | null
+  allow_messages?: boolean
 }
 
 // undefined = unchanged, null = removed, Blob = a new prepared JPEG.
