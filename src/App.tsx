@@ -22,6 +22,7 @@ import {
   Camera,
   Trash2,
   Trophy,
+  MessageCircle,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -36,6 +37,9 @@ import {
   stats,
 } from './components'
 import { TierList, applyTopPlacements, moveTopLocally } from './TierList'
+import { ChatSync, MessagesPane } from './Chat'
+import { chatError, openChat } from './chatDb'
+import type { ChatSnapshot } from './chatDb'
 import { demoEntries, demoProfile, sampleEntries, samplePeople } from './demo'
 import {
   fetchEntries,
@@ -480,8 +484,16 @@ function SettingsPage({
               Публичный профиль и медиатека
             </label>
             <p className="muted small">
-              Если снять галочку, другие пользователи не увидят профиль, коллекцию и оценки.
+              Если снять галочку, другие пользователи не увидят профиль, коллекцию и оценки. Существующие диалоги сохранятся.
             </p>
+            {authenticated && draft.allow_messages !== undefined && <>
+              <label className="check-row">
+                <input type="checkbox" checked={draft.allow_messages}
+                  onChange={e => setDraft(p => ({ ...p, allow_messages: e.target.checked }))} />
+                Разрешать новые диалоги
+              </label>
+              <p className="muted small">Новые собеседники могут написать только при публичном профиле. Существующие диалоги можно заблокировать отдельно.</p>
+            </>}
             {error && <p className="error">{error}</p>}
             {ok && <p className="success">{ok}</p>}
             <button className="primary" disabled={busy || avatarBusy}>
@@ -591,6 +603,18 @@ export default function App() {
   const [defaultStatus, setDefaultStatus] = useState<Status>('watched')
   const [theme, setTheme] = useState<ThemeName>(readTheme)
   const [pendingFavorites, setPendingFavorites] = useState<Record<string, boolean>>({})
+  const [peopleTab, setPeopleTab] = useState<'community' | 'messages'>('community')
+  const [chatId, setChatId] = useState<string | null>(null)
+  const [chatBusyId, setChatBusyId] = useState<string | null>(null)
+  const [chatInbox, setChatInbox] = useState<ChatSnapshot | null>(null)
+  const [chatRefreshKey, setChatRefreshKey] = useState(0)
+  const chatOwner = session?.user.id ?? ''
+  const chatOwnerRef = useRef(chatOwner)
+  chatOwnerRef.current = chatOwner
+  const chatSnapshot: ChatSnapshot = chatInbox?.owner === chatOwner ? chatInbox
+    : { owner: chatOwner, dialogs: [], unread: 0, loading: Boolean(chatOwner), error: '' }
+  const refreshChats = useCallback(() => setChatRefreshKey(n => n + 1), [])
+
   const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark')
 
   useEffect(() => {
@@ -635,6 +659,10 @@ export default function App() {
     setEdit(undefined)
     setRead(null)
     setPendingFavorites({})
+    setPeopleTab('community')
+    setChatId(null)
+    setChatBusyId(null)
+    setChatInbox(null)
     if (!session?.user.id) {
       setCloudEntries([])
       setCloudProfile(null)
@@ -764,7 +792,41 @@ export default function App() {
     }
   }
 
+  async function writeTo(p: Profile) {
+    if (!chatOwner || chatBusyId || p.id === chatOwner) return
+    setChatBusyId(p.id)
+    try {
+      const id = await openChat(p.id)
+      if (chatOwnerRef.current !== chatOwner) return
+      setPage('people')
+      setMobile(false)
+      setSelected(null)
+      setPeopleTab('messages')
+      setChatId(id)
+      refreshChats()
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    } catch (error) {
+      if (chatOwnerRef.current === chatOwner) setNotice(chatError(error))
+    } finally {
+      if (chatOwnerRef.current === chatOwner) setChatBusyId(null)
+    }
+  }
+
+  function openChatProfile(p: Profile) {
+    if (!p.is_public) return
+    setPeopleTab('community')
+    void openPerson(cloudPeople.find(person => person.id === p.id) ?? p)
+  }
+
+  function onChatEntryAdded(entry: Entry) {
+    if (entry.user_id !== chatOwnerRef.current) return
+    setCloudEntries(previous => entry.user_id !== chatOwnerRef.current || previous.some(e => e.id === entry.id || e.media.catalog_key === entry.media.catalog_key)
+      ? previous : [entry, ...previous])
+    setNotice('Фильм в твоей медиатеке.')
+  }
+
   async function openPerson(p: Profile) {
+    setPeopleTab('community')
     setSelected(p)
     setOtherEntries([])
     setOtherBusy(true)
@@ -828,6 +890,7 @@ export default function App() {
   const currentLabel = nav.find((n) => n.id === page)?.label || 'Обзор'
   return (
     <div className="app">
+      {authenticated && <ChatSync key={chatOwner} owner={chatOwner} refreshKey={chatRefreshKey} onChange={setChatInbox} />}
       {mobile && <div className="mobile-shade" onClick={() => setMobile(false)} />}
       <aside className={'sidebar ' + (mobile ? 'mobile-open' : '')}>
         <button className="brand" onClick={() => navigate('dashboard')}>
@@ -862,6 +925,7 @@ export default function App() {
             >
               <n.icon size={19} />
               <span>{n.label}</span>
+              {n.id === 'people' && chatSnapshot.unread > 0 && <span className="chat-nav-unread" aria-label={'Непрочитанных сообщений: ' + chatSnapshot.unread}>{chatSnapshot.unread > 99 ? '99+' : chatSnapshot.unread}</span>}
             </button>
           ))}
         </nav>
@@ -1004,48 +1068,57 @@ export default function App() {
               {page === 'top' && (
                 <TierList key={me.id} entries={entries} onMove={moveTop} />
               )}
-              {page === 'people' &&
-                (selected ? (
-                  <>
-                    <button className="text-button back" onClick={() => setSelected(null)}>
-                      <ChevronLeft size={18} /> Все пользователи
-                    </button>
-                    <div className="profile-header panel">
-                      <Avatar profile={selected} size={65} />
-                      <div>
-                        <h2>{selected.display_name}</h2>
-                        {selected.bio && <p>{selected.bio}</p>}
-                      </div>
-                      <button className="secondary" onClick={() => chooseCompare(selected)}>
-                        <GitCompareArrows size={17} /> Сравнить оценки
-                      </button>
+              {page === 'people' && (
+                <div className={'people-page' + (peopleTab === 'messages' && chatId && chatSnapshot.dialogs.some(d => d.id === chatId) ? ' people-chat-open' : '')}>
+                  <div className="people-page-header">
+                    <div className="page-heading"><div><h1>Пользователи</h1></div></div>
+                    <div className="people-tabs" aria-label="Разделы сообщества">
+                      <button type="button" className={peopleTab === 'community' ? 'people-tab-active' : ''}
+                        aria-pressed={peopleTab === 'community'} onClick={() => { setPeopleTab('community'); setSelected(null) }}>Сообщество</button>
+                      {authenticated && <button type="button" className={peopleTab === 'messages' ? 'people-tab-active' : ''}
+                        aria-pressed={peopleTab === 'messages'} onClick={() => { setPeopleTab('messages'); setSelected(null); refreshChats() }}>
+                        Сообщения {chatSnapshot.unread > 0 && <span className="chat-unread">{chatSnapshot.unread > 99 ? '99+' : chatSnapshot.unread}</span>}
+                      </button>}
                     </div>
-                    {otherBusy ? (
-                      <div className="loading">Загрузка медиатеки…</div>
-                    ) : (
-                      <Library
-                        key={selected.id}
-                        entries={otherEntries}
-                        title="Медиатека"
-                        subtitle={
-                          stats(otherEntries).watched.length +
-                          ' просмотров · Средняя оценка ' +
-                          formatRating(stats(otherEntries).average)
-                        }
-                        onMovie={setRead}
-                        readOnly
-                      />
-                    )}
-                  </>
-                ) : (
-                  <People
-                    profiles={profiles}
-                    me={me}
-                    onOpen={openPerson}
-                    onCompare={chooseCompare}
-                    demo={!authenticated}
-                  />
-                ))}
+                  </div>
+                  {peopleTab === 'messages' && authenticated ? (
+                    <MessagesPane key={chatOwner} snapshot={chatSnapshot} owner={chatOwner} activeId={chatId}
+                      entries={entries} onSelect={setChatId} onProfile={openChatProfile}
+                      onRefresh={refreshChats} onEntryAdded={onChatEntryAdded} />
+                  ) : selected ? (
+                    <>
+                      <button className="text-button back" onClick={() => setSelected(null)}>
+                        <ChevronLeft size={18} /> Все пользователи
+                      </button>
+                      <div className="profile-header panel">
+                        <Avatar profile={selected} size={65} />
+                        <div>
+                          <h2>{selected.display_name}</h2>
+                          {selected.bio && <p>{selected.bio}</p>}
+                        </div>
+                        <div className="profile-community-actions">
+                          {authenticated && <button className="secondary" disabled={Boolean(chatBusyId)} onClick={() => void writeTo(selected)}>
+                            <MessageCircle size={17} /> {chatBusyId === selected.id ? 'Открытие…' : 'Написать'}
+                          </button>}
+                          <button className="secondary" onClick={() => chooseCompare(selected)}>
+                            <GitCompareArrows size={17} /> Сравнить оценки
+                          </button>
+                        </div>
+                      </div>
+                      {otherBusy ? (
+                        <div className="loading">Загрузка медиатеки…</div>
+                      ) : (
+                        <Library key={selected.id} entries={otherEntries} title="Медиатека"
+                          subtitle={stats(otherEntries).watched.length + ' просмотров · Средняя оценка ' + formatRating(stats(otherEntries).average)}
+                          onMovie={setRead} readOnly />
+                      )}
+                    </>
+                  ) : (
+                    <People profiles={profiles} me={me} onOpen={openPerson} onCompare={chooseCompare}
+                      demo={!authenticated} showHeading={false} onMessage={authenticated ? writeTo : undefined} messageBusyId={chatBusyId} />
+                  )}
+                </div>
+              )}
               {page === 'compare' &&
                 (otherBusy ? (
                   <div className="loading">Загрузка оценок…</div>
