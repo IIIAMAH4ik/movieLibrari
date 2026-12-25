@@ -17,6 +17,8 @@ import {
   Film,
   ShieldCheck,
   Info,
+  Moon,
+  Sun,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -56,6 +58,36 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'compare', label: 'Сравнение', icon: GitCompareArrows },
   { id: 'settings', label: 'Настройки', icon: Settings },
 ]
+type ThemeName = 'dark' | 'light'
+
+const THEME_KEY = 'cinestats-theme'
+
+function readTheme(): ThemeName {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+function ThemeToggle({ theme, onToggle }: { theme: ThemeName; onToggle: () => void }) {
+  const label = theme === 'dark'
+    ? 'Переключить на светлую тему'
+    : 'Переключить на тёмную тему'
+
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      aria-label={label}
+      title={label}
+      onClick={onToggle}
+    >
+      {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+    </button>
+  )
+}
+
 function stored<T>(key: string, fallback: T): T {
   try {
     const s = localStorage.getItem(key)
@@ -457,6 +489,20 @@ export default function App() {
   const entries = authenticated ? cloudEntries : guestEntries
   const profiles = authenticated ? cloudPeople : samplePeople
   const [defaultStatus, setDefaultStatus] = useState<Status>('watched')
+  const [theme, setTheme] = useState<ThemeName>(readTheme)
+  const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark')
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      'content', theme === 'light' ? '#F0F3F7' : '#10182B',
+    )
+    try {
+      localStorage.setItem(THEME_KEY, theme)
+    } catch {
+      // Switching still works when storage is unavailable.
+    }
+  }, [theme])
   const closeEdit = useCallback(() => setEdit(undefined), [])
   const closeAuth = useCallback(() => setAuth(false), [])
   const closeRead = useCallback(() => setRead(null), [])
@@ -618,14 +664,10 @@ export default function App() {
 
   if (superConfigured && !authenticated) {
     return (
-      <main
-        style={{
-          minHeight: '100dvh',
-          display: 'grid',
-          placeItems: 'center',
-          padding: '20px',
-        }}
-      >
+      <main className="auth-screen">
+        <div className="auth-theme-toggle">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+        </div>
         <Auth inline close={closeAuth} onMessage={setNotice} notice={notice} />
       </main>
     )
@@ -714,6 +756,7 @@ export default function App() {
             )}
           </div>
           <div className="top-actions">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button className="top-search" onClick={openAdd}>
               <Search size={18} />
               <span>Найти фильм</span>
