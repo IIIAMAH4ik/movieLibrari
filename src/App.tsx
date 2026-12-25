@@ -46,6 +46,7 @@ import {
   seedCatalogPage,
   removeEntry,
   saveEntry,
+  saveEntryFavorite,
   supabase,
   superConfigured,
   updateProfile,
@@ -704,6 +705,46 @@ export default function App() {
     setNotice('Сохранено в медиатеке.')
   }
 
+  async function saveFavorite(media: Media, favorite: boolean) {
+    const existing = entries.find(e =>
+      e.media.id === media.id || e.media.catalog_key === media.catalog_key
+    )
+    let addedToWatchlist = !existing && favorite
+    if (authenticated) {
+      const updated = await saveEntryFavorite(me.id, media, favorite, existing?.id)
+      addedToWatchlist = addedToWatchlist && updated.status === 'planned'
+      setCloudEntries(current => current.some(e => e.id === updated.id)
+        ? current.map(e => e.id === updated.id ? updated : e)
+        : [updated, ...current])
+    } else {
+      const newEntry: Entry = {
+        id: crypto.randomUUID(),
+        user_id: me.id,
+        media_id: media.id,
+        media,
+        status: 'planned',
+        rating: null,
+        watched_date: null,
+        review: '',
+        favorite,
+        updated_at: new Date().toISOString(),
+        top_tier: null,
+        top_position: null,
+      }
+      setGuestEntries(current => {
+        const match = current.find(e =>
+          e.media.id === media.id || e.media.catalog_key === media.catalog_key
+        )
+        return match
+          ? current.map(e => e.id === match.id ? { ...e, favorite } : e)
+          : favorite ? [newEntry, ...current] : current
+      })
+    }
+    setNotice(favorite
+      ? addedToWatchlist ? 'Добавлено в избранное и в планы.' : 'Добавлено в избранное.'
+      : 'Удалено из избранного.')
+  }
+
   async function del(id: string) {
     if (authenticated) {
       await removeEntry(id)
@@ -1034,6 +1075,7 @@ export default function App() {
           defaultStatus={defaultStatus}
           onClose={closeEdit}
           onSave={save}
+          onFavorite={saveFavorite}
           onDelete={del}
           existing={entries}
           authenticated={authenticated}
