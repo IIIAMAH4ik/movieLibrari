@@ -3,7 +3,7 @@ import {
   BookOpen, ChevronDown, Heart, MessageCircle, PenLine, RefreshCw,
   Search, Star, Trash2, Trophy, UsersRound, Film, Lock, Check, UserPlus,
 } from 'lucide-react'
-import { Avatar, Modal, Poster } from './components'
+import { Avatar, Modal, Poster, MediaExtras } from './components'
 import {
   addComment, COMMENT_PAGE_SIZE, deleteComment, deleteReview, feedError,
   FEED_PAGE_SIZE, fetchComments, fetchFeed, saveReview, setReaction,
@@ -234,7 +234,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
 
 function MediaDetail({ media, onClose }: { media: Media; onClose: () => void }) {
   return (
-    <Modal title={media.title} onClose={onClose}>
+    <Modal title={media.title} onClose={onClose} mediaDetails>
       <div className="selected-media">
         <Poster media={media} />
         <div><h3>{media.title}</h3>
@@ -245,6 +245,7 @@ function MediaDetail({ media, onClose }: { media: Media; onClose: () => void }) 
         </div>
       </div>
       {media.overview && <p className="muted">{media.overview}</p>}
+      <MediaExtras key={media.catalog_key} media={media} enabled />
     </Modal>
   )
 }
