@@ -70,6 +70,7 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'planned', label: 'Хочу посмотреть', icon: Bookmark },
   { id: 'favorites', label: 'Избранное', icon: Heart },
   { id: 'top', label: 'Мой Топ', icon: Trophy },
+  { id: 'reviews', label: 'Мои рецензии', icon: BookOpen },
   { id: 'feed', label: 'Лента', icon: Rss },
   { id: 'people', label: 'Пользователи', icon: UsersRound },
   { id: 'compare', label: 'Сравнение', icon: GitCompareArrows },
@@ -1001,7 +1002,7 @@ export default function App() {
         </button>
         <div className="nav-section">КОЛЛЕКЦИЯ</div>
         <nav>
-          {nav.slice(0, 5).map((n) => (
+          {nav.slice(0, 6).map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
@@ -1168,9 +1169,15 @@ export default function App() {
               {page === 'top' && (
                 <TierList key={me.id} entries={entries} onMove={moveTop} />
               )}
+              {page === 'reviews' && (
+                <Feed key={'reviews:' + me.id} mineOnly me={me} entries={entries} authenticated={authenticated}
+                  onPeople={feedPeople} onProfile={feedProfile} onTop={p => feedProfile(p, 'top')}
+                  onSettings={() => navigate('settings')} />
+              )}
               {page === 'feed' && (
                 <Feed key={me.id} me={me} entries={entries} authenticated={authenticated}
                   onPeople={feedPeople} onProfile={feedProfile} onTop={p => feedProfile(p, 'top')}
+                  onMyReviews={() => navigate('reviews')}
                   onSettings={() => navigate('settings')} />
               )}
               {page === 'people' && (
