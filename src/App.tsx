@@ -23,6 +23,8 @@ import {
   Trash2,
   Trophy,
   MessageCircle,
+  Rss,
+  BookOpen,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -38,6 +40,8 @@ import {
 } from './components'
 import { TierList, PublicTierList, applyTopPlacements, moveTopLocally } from './TierList'
 import { ChatSync, MessagesPane } from './Chat'
+import { Feed, FollowButton } from './Feed'
+import { feedError, fetchFollowing, setFollow } from './feedDb'
 import { chatError, openChat } from './chatDb'
 import type { ChatSnapshot } from './chatDb'
 import { demoEntries, demoProfile, sampleEntries, samplePeople } from './demo'
@@ -66,6 +70,7 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'planned', label: 'Хочу посмотреть', icon: Bookmark },
   { id: 'favorites', label: 'Избранное', icon: Heart },
   { id: 'top', label: 'Мой Топ', icon: Trophy },
+  { id: 'feed', label: 'Лента', icon: Rss },
   { id: 'people', label: 'Пользователи', icon: UsersRound },
   { id: 'compare', label: 'Сравнение', icon: GitCompareArrows },
   { id: 'settings', label: 'Настройки', icon: Settings },
@@ -479,13 +484,24 @@ function SettingsPage({
               <input
                 type="checkbox"
                 checked={draft.is_public}
-                onChange={(e) => setDraft((p) => ({ ...p, is_public: e.target.checked }))}
+                onChange={(e) => setDraft((p) => ({
+                  ...p, is_public: e.target.checked,
+                  ...(p.share_activity !== undefined && !e.target.checked ? { share_activity: false } : {}),
+                }))}
               />{' '}
               Публичный профиль и медиатека
             </label>
             <p className="muted small">
-              Если снять галочку, другие пользователи не увидят профиль, коллекцию и оценки. Существующие диалоги сохранятся.
+              Если снять галочку, профиль, коллекция, оценки, рецензии и активность будут скрыты. Существующие диалоги сохранятся.
             </p>
+            {authenticated && draft.share_activity !== undefined && <>
+              <label className="check-row">
+                <input type="checkbox" checked={draft.share_activity} disabled={!draft.is_public}
+                  onChange={e => setDraft(p => ({ ...p, share_activity: e.target.checked }))} />
+                Делиться активностью с подписчиками
+              </label>
+              <p className="muted small">Новые просмотры, изменения оценок и топа появятся в ленте подписчиков. Личные мнения не публикуются. При выключении автоматические публикации удаляются; рецензии сохраняются.</p>
+            </>}
             {authenticated && draft.allow_messages !== undefined && <>
               <label className="check-row">
                 <input type="checkbox" checked={draft.allow_messages}
@@ -608,7 +624,7 @@ export default function App() {
   const [chatBusyId, setChatBusyId] = useState<string | null>(null)
   const [chatInbox, setChatInbox] = useState<ChatSnapshot | null>(null)
   const [chatRefreshKey, setChatRefreshKey] = useState(0)
-  const [personView, setPersonView] = useState<'library' | 'top'>('library')
+  const [personView, setPersonView] = useState<'library' | 'top' | 'reviews'>('library')
   const [personBusy, setPersonBusy] = useState(false)
   const [personError, setPersonError] = useState('')
   const personRequest = useRef(0)
@@ -618,6 +634,43 @@ export default function App() {
   const chatSnapshot: ChatSnapshot = chatInbox?.owner === chatOwner ? chatInbox
     : { owner: chatOwner, dialogs: [], unread: 0, loading: Boolean(chatOwner), error: '' }
   const refreshChats = useCallback(() => setChatRefreshKey(n => n + 1), [])
+  const [followSnapshot, setFollowSnapshot] = useState<{ owner: string; ids: string[] } | null>(null)
+  const [followBusyId, setFollowBusyId] = useState<string | null>(null)
+  const [followError, setFollowError] = useState('')
+  const [followRefresh, setFollowRefresh] = useState(0)
+  const followRequest = useRef(0)
+  const followingIds = followSnapshot?.owner === chatOwner ? followSnapshot.ids : []
+  const followingReady = followSnapshot?.owner === chatOwner && !followError
+
+
+
+  async function toggleFollow(p: Profile) {
+    if (!chatOwner || !followingReady || followBusyId || p.id === chatOwner) return
+    setFollowBusyId(p.id)
+    followRequest.current++
+    try {
+      const followed = await setFollow(p.id, !followingIds.includes(p.id))
+      if (chatOwnerRef.current !== chatOwner) return
+      setFollowSnapshot(previous => ({
+        owner: chatOwner,
+        ids: [...(previous?.owner === chatOwner ? previous.ids : []).filter(id => id !== p.id), ...(followed ? [p.id] : [])],
+      }))
+      setNotice(followed ? 'Подписка оформлена.' : 'Ты отписался от пользователя.')
+    } catch (error) {
+      if (chatOwnerRef.current === chatOwner) setNotice(feedError(error))
+    } finally {
+      if (chatOwnerRef.current === chatOwner) {
+        setFollowBusyId(null)
+        setFollowRefresh(n => n + 1)
+      }
+    }
+  }
+
+  function renderFollow(p: Profile, compact = true) {
+    if (!authenticated || p.id === chatOwner) return null
+    return <FollowButton following={followingIds.includes(p.id)}
+      busy={!followingReady || Boolean(followBusyId)} compact={compact} onClick={() => void toggleFollow(p)} />
+  }
 
   const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark')
 
@@ -632,6 +685,19 @@ export default function App() {
       // Switching still works when storage is unavailable.
     }
   }, [theme])
+  useEffect(() => {
+    if (!chatOwner || (page !== 'people' && page !== 'feed')) return
+    const request = ++followRequest.current
+    setFollowError('')
+    fetchFollowing().then(ids => {
+      if (request === followRequest.current && chatOwnerRef.current === chatOwner)
+        setFollowSnapshot({ owner: chatOwner, ids })
+    }).catch(error => {
+      if (request === followRequest.current && chatOwnerRef.current === chatOwner)
+        setFollowError(feedError(error))
+    })
+    return () => { followRequest.current++ }
+  }, [chatOwner, page, followRefresh])
   const closeEdit = useCallback(() => setEdit(undefined), [])
   const closeAuth = useCallback(() => setAuth(false), [])
   const closeRead = useCallback(() => setRead(null), [])
@@ -666,6 +732,9 @@ export default function App() {
     setChatId(null)
     setChatBusyId(null)
     setChatInbox(null)
+    setFollowSnapshot(null)
+    setFollowBusyId(null)
+    setFollowError('')
     if (!session?.user.id) {
       setCloudEntries([])
       setCloudProfile(null)
@@ -836,7 +905,7 @@ export default function App() {
     setPersonError('')
   }
 
-  async function openPerson(p: Profile, view: 'library' | 'top' = 'library') {
+  async function openPerson(p: Profile, view: 'library' | 'top' | 'reviews' = 'library') {
     if (!p.is_public) return
     const request = ++personRequest.current
     const owner = chatOwner
@@ -850,13 +919,25 @@ export default function App() {
     setGlobalError('')
     window.scrollTo({ top: 0, behavior: 'instant' })
     try {
-      const result = authenticated ? await fetchEntries(p.id) : sampleEntries(p.id)
+      const result = authenticated ? await fetchEntries(p.id, true) : sampleEntries(p.id)
       if (current()) setOtherEntries(result.filter(entry => entry.user_id === p.id))
     } catch (e) {
       if (current()) setPersonError(errorText(e))
     } finally {
       if (current()) setPersonBusy(false)
     }
+  }
+
+  function feedProfile(p: Profile, view: 'library' | 'top' = 'library') {
+    if (p.id === me.id) { navigate(view === 'top' ? 'top' : 'library'); return }
+    setPage('people')
+    setMobile(false)
+    void openPerson(p, view)
+  }
+
+  function feedPeople() {
+    setPeopleTab('community')
+    navigate('people')
   }
 
   async function chooseCompare(p: Profile) {
@@ -867,7 +948,7 @@ export default function App() {
     setOtherBusy(true)
     setGlobalError('')
     try {
-      setCompareEntries(authenticated ? await fetchEntries(p.id) : sampleEntries(p.id))
+      setCompareEntries(authenticated ? await fetchEntries(p.id, true) : sampleEntries(p.id))
     } catch (e) {
       setGlobalError(errorText(e))
     } finally {
@@ -936,11 +1017,11 @@ export default function App() {
         </nav>
         <div className="nav-section social-section">СООБЩЕСТВО</div>
         <nav>
-          {nav.filter((n) => n.id === 'people').map((n) => (
+          {nav.filter((n) => n.id === 'people' || n.id === 'feed').map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
-              className={page === 'people' || page === 'compare' ? 'nav-active' : ''}
+              className={page === n.id || (n.id === 'people' && page === 'compare') ? 'nav-active' : ''}
             >
               <n.icon size={19} />
               <span>{n.label}</span>
@@ -1087,6 +1168,11 @@ export default function App() {
               {page === 'top' && (
                 <TierList key={me.id} entries={entries} onMove={moveTop} />
               )}
+              {page === 'feed' && (
+                <Feed key={me.id} me={me} entries={entries} authenticated={authenticated}
+                  onPeople={feedPeople} onProfile={feedProfile} onTop={p => feedProfile(p, 'top')}
+                  onSettings={() => navigate('settings')} />
+              )}
               {page === 'people' && (
                 <div className={'people-page' + (peopleTab === 'messages' && chatId && chatSnapshot.dialogs.some(d => d.id === chatId) ? ' people-chat-open' : '')}>
                   <div className="people-page-header">
@@ -1100,6 +1186,11 @@ export default function App() {
                       </button>}
                     </div>
                   </div>
+                  {peopleTab === 'community' && authenticated && followError && (
+                    <div className="notice follow-load-error" role="alert">
+                      {followError} <button className="text-button" type="button" onClick={() => setFollowRefresh(n => n + 1)}>Повторить</button>
+                    </div>
+                  )}
                   {peopleTab === 'messages' && authenticated ? (
                     <MessagesPane key={chatOwner} snapshot={chatSnapshot} owner={chatOwner} activeId={chatId}
                       entries={entries} onSelect={setChatId} onProfile={openChatProfile}
@@ -1116,6 +1207,7 @@ export default function App() {
                           {selected.bio && <p>{selected.bio}</p>}
                         </div>
                         <div className="profile-community-actions">
+                          {renderFollow(selected, false)}
                           {authenticated && <button className="secondary" disabled={Boolean(chatBusyId)} onClick={() => void writeTo(selected)}>
                             <MessageCircle size={17} /> {chatBusyId === selected.id ? 'Открытие…' : 'Написать'}
                           </button>}
@@ -1129,8 +1221,14 @@ export default function App() {
                           aria-pressed={personView === 'library'} onClick={() => setPersonView('library')}>Медиатека</button>
                         <button type="button" className={personView === 'top' ? 'active' : ''}
                           aria-pressed={personView === 'top'} onClick={() => setPersonView('top')}><Trophy size={16} /> Топ</button>
+                        {authenticated && <button type="button" className={personView === 'reviews' ? 'active' : ''}
+                          aria-pressed={personView === 'reviews'} onClick={() => setPersonView('reviews')}><BookOpen size={16} /> Рецензии</button>}
                       </div>
-                      {personBusy ? (
+                      {personView === 'reviews' ? (
+                        <Feed key={selected.id} author={selected} me={me} entries={entries} authenticated={authenticated}
+                          onPeople={feedPeople} onProfile={feedProfile} onTop={p => feedProfile(p, 'top')}
+                          onSettings={() => navigate('settings')} />
+                      ) : personBusy ? (
                         <div className="loading">{personView === 'top' ? 'Загрузка топа…' : 'Загрузка медиатеки…'}</div>
                       ) : personError ? (
                         <div className="panel profile-load-error" role="alert">
@@ -1147,7 +1245,7 @@ export default function App() {
                     </>
                   ) : (
                     <People profiles={profiles} me={me} onOpen={openPerson} onOpenTop={p => void openPerson(p, 'top')} onCompare={chooseCompare}
-                      demo={!authenticated} showHeading={false} onMessage={authenticated ? writeTo : undefined} messageBusyId={chatBusyId} />
+                      demo={!authenticated} showHeading={false} renderFollow={authenticated ? renderFollow : undefined} onMessage={authenticated ? writeTo : undefined} messageBusyId={chatBusyId} />
                   )}
                 </div>
               )}
