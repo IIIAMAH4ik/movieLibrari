@@ -2639,3 +2639,36 @@ footer span {
   .chat-dialog { min-height: 70px; }
   .chat-compose-row textarea { font-size: 16px; }
 }
+
+
+/* Public profile tier list: retain tier colors and poster sizes, but allow normal scrolling. */
+.profile-view-tabs {
+  display: inline-flex;
+  margin: 0 0 20px;
+  max-width: 100%;
+}
+.profile-view-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.top-card-view, .top-card-view:active {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.public-top-empty {
+  padding: 30px 18px;
+  text-align: center;
+}
+.profile-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .profile-view-tabs { display: flex; width: 100%; }
+  .profile-view-tabs button { flex: 1; }
+}
