@@ -41,7 +41,7 @@
   --danger-bg: #41242D;
   --danger-border: #69424D;
   --danger-hover: #58303B;
-  --favorite: #97ACC8;
+  --favorite: #EE9FB6;
   --rating: #F2CF91;
   --rating-bg: #34322B;
   --poster-badge-bg: var(--rating-bg);
@@ -103,7 +103,7 @@
   --danger-bg: #FBE7E9;
   --danger-border: #E6B7BD;
   --danger-hover: #F3D2D8;
-  --favorite: #97ACC8;
+  --favorite: #EE9FB6;
   --rating: #75501C;
   --rating-bg: #F4E9D5;
   --poster-badge-bg: var(--rating-bg);
@@ -2414,3 +2414,4 @@ footer span {
   .top-quick-drop .top-tier-label { font-size: 14px; }
   .top-save-feedback { bottom: 12px; right: 12px; max-width: calc(100vw - 24px); }
 }
+
