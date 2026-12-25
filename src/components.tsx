@@ -1333,6 +1333,7 @@ export function EntryEditor({
               </button>
             </div>
           </label>
+          <MediaExtras key={media.catalog_key} media={media} enabled={authenticated} />
           {fields.status === 'watched' && (
             <label>
               Дата просмотра
@@ -1376,7 +1377,6 @@ export function EntryEditor({
           {error}
         </p>
       )}
-      {media && <MediaExtras key={media.catalog_key} media={media} enabled={authenticated} />}
     </Modal>
   )
 }
