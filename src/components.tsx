@@ -1340,7 +1340,7 @@ export function EntryEditor({
             </label>
           )}
           <label>
-            Мнение
+            Личное мнение (только для тебя)
             <textarea
               rows={3}
               maxLength={3000}
@@ -1403,12 +1403,6 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
           <span className="muted">Дата просмотра:</span> {entry.watched_date}
         </p>
       )}
-      {entry.review && (
-        <div className="review">
-          <h3>Отзыв</h3>
-          <p>{entry.review}</p>
-        </div>
-      )}
       {entry.media.overview && <p className="muted">{entry.media.overview}</p>}
     </Modal>
   )
@@ -1421,6 +1415,7 @@ export function People({
   onCompare,
   onMessage,
   messageBusyId,
+  renderFollow,
   showHeading = true,
   me,
   demo,
@@ -1431,6 +1426,7 @@ export function People({
   onCompare: (p: Profile) => void
   onMessage?: (p: Profile) => void
   messageBusyId?: string | null
+  renderFollow?: (p: Profile) => React.ReactNode
   showHeading?: boolean
   me: Profile
   demo: boolean
@@ -1465,7 +1461,10 @@ export function People({
       <div className="people-grid">
         {list.map((p) => (
           <div className="panel person" key={p.id}>
-            <Avatar profile={p} size={54} />
+            <div className="person-card-header">
+              <Avatar profile={p} size={54} />
+              {renderFollow?.(p)}
+            </div>
             <div>
               <h3>{p.display_name}</h3>
             </div>
