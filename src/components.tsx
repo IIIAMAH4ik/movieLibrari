@@ -217,17 +217,26 @@ export function MovieCard({
   entry,
   onClick,
   readOnly = false,
+  onFavorite,
+  pendingFavorite,
 }: {
   entry: Entry
   onClick: () => void
   readOnly?: boolean
+  onFavorite?: (entry: Entry) => void
+  pendingFavorite?: boolean
 }) {
+  const canFavorite = !readOnly && Boolean(onFavorite)
+  const favorite = pendingFavorite ?? entry.favorite
+  const savingFavorite = canFavorite && pendingFavorite !== undefined
+
   return (
     <article className="movie-card-frame">
       <button
         type="button"
         className="movie-card"
         onClick={onClick}
+        disabled={savingFavorite}
         aria-label={(readOnly ? 'Открыть ' : 'Изменить ') + entry.media.title}
       >
         <div className="movie-image">
@@ -238,8 +247,8 @@ export function MovieCard({
               {formatRating(entry.rating)}
             </div>
           )}
-          {entry.favorite && (
-            <div className="favorite-pill">
+          {!canFavorite && entry.favorite && (
+            <div className="favorite-pill" aria-label="В избранном">
               <Heart size={13} fill="currentColor" />
             </div>
           )}
@@ -249,6 +258,23 @@ export function MovieCard({
           {entry.media.year || '—'} <span>·</span> {entry.media.type === 'movie' ? 'Фильм' : 'Сериал'}
         </div>
       </button>
+      {canFavorite && (
+        <button
+          type="button"
+          className="movie-favorite-button"
+          aria-label={'Избранное: ' + entry.media.title}
+          aria-pressed={favorite}
+          aria-busy={savingFavorite}
+          title={favorite ? 'Убрать из избранного' : 'В избранное'}
+          disabled={savingFavorite}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (!savingFavorite) onFavorite?.(entry)
+          }}
+        >
+          <Heart size={16} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
+        </button>
+      )}
       <div className="movie-share-layer">
         <MediaShareButton media={entry.media} />
       </div>
@@ -428,6 +454,8 @@ export function Dashboard({
   profile,
   onAdd,
   onMovie,
+  onFavorite,
+  pendingFavorites = {},
   onLibrary,
   onRatingSelect,
 }: {
@@ -435,6 +463,8 @@ export function Dashboard({
   profile: Profile
   onAdd: () => void
   onMovie: (e: Entry) => void
+  onFavorite?: (entry: Entry) => void
+  pendingFavorites?: Record<string, boolean>
   onLibrary: () => void
   onRatingSelect: (rating: number) => void
 }) {
@@ -632,7 +662,8 @@ export function Dashboard({
       {recent.length ? (
         <div className="movie-grid recent-grid">
           {recent.map((e) => (
-            <MovieCard key={e.id} entry={e} onClick={() => onMovie(e)} />
+            <MovieCard key={e.id} entry={e} onClick={() => onMovie(e)}
+              onFavorite={onFavorite} pendingFavorite={pendingFavorites[e.id]} />
           ))}
         </div>
       ) : (
@@ -702,6 +733,8 @@ export function Library({
   subtitle,
   onAdd,
   onMovie,
+  onFavorite,
+  pendingFavorites = {},
   readOnly = false,
   ratingFilter = null,
   onRatingFilterChange,
@@ -711,6 +744,8 @@ export function Library({
   subtitle?: string
   onAdd?: () => void
   onMovie: (entry: Entry) => void
+  onFavorite?: (entry: Entry) => void
+  pendingFavorites?: Record<string, boolean>
   readOnly?: boolean
   ratingFilter?: number | null
   onRatingFilterChange?: (rating: number | null) => void
@@ -817,7 +852,9 @@ export function Library({
       {list.length ? (
         <div className="movie-grid">
           {list.map((e) => (
-            <MovieCard key={e.id} entry={e} onClick={() => onMovie(e)} readOnly={readOnly} />
+            <MovieCard key={e.id} entry={e} onClick={() => onMovie(e)} readOnly={readOnly}
+              onFavorite={readOnly ? undefined : onFavorite}
+              pendingFavorite={readOnly ? undefined : pendingFavorites[e.id]} />
           ))}
         </div>
       ) : (
@@ -837,31 +874,29 @@ export function Modal({
   onClose,
   children,
   wide = false,
-  closeDisabled = false,
 }: {
   title: string
   onClose: () => void
   children: React.ReactNode
   wide?: boolean
-  closeDisabled?: boolean
 }) {
   useEffect(() => {
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const f = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !closeDisabled) onClose()
+      if (e.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', f)
     return () => {
       document.body.style.overflow = old
       document.removeEventListener('keydown', f)
     }
-  }, [onClose, closeDisabled])
+  }, [onClose])
   return (
     <div
       className="modal-overlay"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !closeDisabled) onClose()
+        if (e.target === e.currentTarget) onClose()
       }}
     >
       <div
@@ -872,7 +907,7 @@ export function Modal({
       >
         <div className="modal-header">
           <h2>{title}</h2>
-          <button className="icon-button" onClick={onClose} disabled={closeDisabled} aria-label="Закрыть">
+          <button className="icon-button" onClick={onClose} aria-label="Закрыть">
             <X size={22} />
           </button>
         </div>
@@ -887,7 +922,6 @@ export function EntryEditor({
   defaultStatus,
   onClose,
   onSave,
-  onFavorite,
   onDelete,
   existing,
   authenticated,
@@ -896,7 +930,6 @@ export function EntryEditor({
   defaultStatus: Status
   onClose: () => void
   onSave: (m: Media, f: EntryFields) => Promise<void>
-  onFavorite: (m: Media, favorite: boolean) => Promise<void>
   onDelete?: (id: string) => Promise<void>
   existing: Entry[]
   authenticated: boolean
@@ -909,14 +942,12 @@ export function EntryEditor({
           rating: initial.rating,
           watched_date: initial.watched_date,
           review: initial.review,
-          favorite: initial.favorite,
         }
       : {
           status: defaultStatus,
           rating: null,
           watched_date: defaultStatus === 'watched' ? today() : null,
           review: '',
-          favorite: false,
         }
   )
   const [query, setQuery] = useState('')
@@ -934,7 +965,6 @@ export function EntryEditor({
   const [runtime, setRuntime] = useState('')
   const [searched, setSearched] = useState(false)
   const [catalogNote, setCatalogNote] = useState('')
-  const [favoriteBusy, setFavoriteBusy] = useState(false)
 
   // Открываем готовую подборку из базы, даже до ввода названия.
   useEffect(() => {
@@ -994,7 +1024,6 @@ export function EntryEditor({
         rating: match.rating,
         watched_date: match.watched_date,
         review: match.review,
-        favorite: match.favorite,
       })
     } else {
       const status = statusForMedia(selectedMedia.type, defaultStatus)
@@ -1003,7 +1032,6 @@ export function EntryEditor({
         rating: null,
         watched_date: status === 'watched' ? today() : null,
         review: '',
-        favorite: false,
       })
     }
     setManual(false)
@@ -1051,31 +1079,9 @@ export function EntryEditor({
     })
   }
 
-  async function toggleFavorite() {
-    if (!media || busy || favoriteBusy) return
-    const previous = fields.favorite
-    const next = !previous
-    setFavoriteBusy(true)
-    setError('')
-    setFields(f => ({ ...f, favorite: next }))
-    try {
-      await onFavorite(media, next)
-    } catch (err) {
-      setFields(f => ({ ...f, favorite: previous }))
-      const message = err && typeof err === 'object' && 'message' in err
-        ? String(err.message)
-        : ''
-      setError(message
-        ? 'Не удалось изменить избранное: ' + message
-        : 'Не удалось изменить избранное. Попробуй ещё раз.')
-    } finally {
-      setFavoriteBusy(false)
-    }
-  }
-
   async function save(e: React.FormEvent) {
     e.preventDefault()
-    if (!media || busy || favoriteBusy) return
+    if (!media || busy) return
     setBusy(true)
     setError('')
     try {
@@ -1094,7 +1100,7 @@ export function EntryEditor({
   }
 
   async function del() {
-    if (!initial || !onDelete || busy || favoriteBusy) return
+    if (!initial || !onDelete || busy) return
     setBusy(true)
     try {
       await onDelete(initial.id)
@@ -1106,7 +1112,7 @@ export function EntryEditor({
     }
   }
   return (
-    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} closeDisabled={favoriteBusy} wide>
+    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} wide>
       {!media && !manual && (
         <>
           <form className="search-row" onSubmit={search}>
@@ -1248,7 +1254,7 @@ export function EntryEditor({
                 type="button"
                 className="icon-button"
                 onClick={() => setMedia(null)}
-                disabled={busy || favoriteBusy}
+                disabled={busy}
                 aria-label="Выбрать другое"
               >
                 <X size={18} />
@@ -1334,31 +1340,19 @@ export function EntryEditor({
               onChange={(e) => setFields((f) => ({ ...f, review: e.target.value }))}
             />
           </label>
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={fields.favorite}
-            className="favorite-toggle"
-            onClick={toggleFavorite}
-            disabled={busy || favoriteBusy}
-            aria-busy={favoriteBusy}
-          >
-            <Heart size={20} aria-hidden="true" />
-            <span>{favoriteBusy ? 'Сохранение…' : 'В избранное'}</span>
-          </button>
           <div className="modal-actions">
             {initial && onDelete && (
               <button
                 className="danger"
                 type="button"
                 onClick={() => (confirmDelete ? del() : setConfirmDelete(true))}
-                disabled={busy || favoriteBusy}
+                disabled={busy}
               >
                 <Trash2 size={16} />
                 {confirmDelete ? 'Подтвердить удаление' : 'Удалить'}
               </button>
             )}
-            <button className="primary" disabled={busy || favoriteBusy}>
+            <button className="primary" disabled={busy}>
               {busy ? 'Сохранение…' : 'Сохранить'}
             </button>
           </div>
