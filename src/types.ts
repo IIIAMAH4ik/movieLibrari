@@ -24,7 +24,8 @@ export type Profile = {
 
 // undefined = unchanged, null = removed, Blob = a new prepared JPEG.
 export type AvatarChange = Blob | null | undefined
-export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'|'favorite'>
+// Editing a card never writes the independently saved favorite flag.
+export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'>
 export type Page = 'dashboard'|'library'|'planned'|'favorites'|'top'|'people'|'compare'|'settings'
 export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
 
