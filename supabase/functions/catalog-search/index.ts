@@ -13,6 +13,20 @@ type Card = {
   creator: string
 }
 
+type TmdbPerson = {
+  id?: number
+  name?: string
+  original_name?: string
+  profile_path?: string | null
+  character?: string
+  order?: number
+  job?: string
+  roles?: { character?: string; episode_count?: number }[]
+  jobs?: { job?: string; episode_count?: number }[]
+}
+type TmdbCredits = { cast?: TmdbPerson[]; crew?: TmdbPerson[] }
+type CreditPerson = { id: number; name: string; photo: string | null; role: string }
+
 type TmdbItem = {
   id: number
   media_type?: string
@@ -22,13 +36,17 @@ type TmdbItem = {
   release_date?: string
   first_air_date?: string
   poster_path?: string | null
+  backdrop_path?: string | null
   genre_ids?: number[]
   genres?: { id: number; name: string }[]
   overview?: string
   runtime?: number
   episode_run_time?: number[]
-  created_by?: { name: string }[]
-  credits?: { crew?: { job: string; name: string }[] }
+  created_by?: TmdbPerson[]
+  credits?: TmdbCredits
+  aggregate_credits?: TmdbCredits
+  recommendations?: { results?: TmdbItem[] }
+  similar?: { results?: TmdbItem[] }
 }
 
 const cors = {
@@ -73,6 +91,112 @@ function mapCard(item: TmdbItem, type: MediaType): Card | null {
   }
 }
 
+// Compact public metadata only. No cast, crew or recommendation rows are written
+// to Supabase and no images are downloaded into storage.
+const crewRoles: Record<string, string> = {
+  Creator: 'Создатель',
+  Director: 'Режиссёр',
+  Screenplay: 'Сценарист',
+  Writer: 'Сценарист',
+  'Teleplay': 'Сценарист',
+  'Original Story': 'Автор сюжета',
+  Story: 'Автор сюжета',
+  'Director of Photography': 'Оператор-постановщик',
+  'Original Music Composer': 'Композитор',
+  Composer: 'Композитор',
+  Producer: 'Продюсер',
+  'Executive Producer': 'Исполнительный продюсер',
+  Editor: 'Монтажёр',
+  'Production Design': 'Художник-постановщик',
+  'Costume Design': 'Художник по костюмам',
+}
+
+function photoUrl(path: string | null | undefined) {
+  return typeof path === 'string' && /^\/[A-Za-z0-9_.-]+$/.test(path)
+    ? 'https://image.tmdb.org/t/p/w185' + path : null
+}
+
+function personCard(person: TmdbPerson, role: string): CreditPerson | null {
+  const name = (person.name || person.original_name || '').trim()
+  if (!Number.isSafeInteger(person.id) || Number(person.id) <= 0 || !name) return null
+  return { id: person.id!, name: name.slice(0, 160), photo: photoUrl(person.profile_path), role: role.slice(0, 240) }
+}
+
+function uniqueText(values: (string | undefined)[]) {
+  return [...new Set(values.map(x => x?.trim()).filter((x): x is string => Boolean(x)))]
+}
+
+function mapCast(credits: TmdbCredits): CreditPerson[] {
+  const people = new Map<number, CreditPerson>()
+  for (const person of [...(credits.cast ?? [])].sort((a,b) => (a.order ?? 9999) - (b.order ?? 9999))) {
+    const roles = uniqueText([person.character, ...(person.roles ?? [])
+      .slice().sort((a,b) => (b.episode_count ?? 0) - (a.episode_count ?? 0)).map(r => r.character)])
+    const card = personCard(person, roles.slice(0, 3).join(' / ') || 'Актёр')
+    if (!card) continue
+    const older = people.get(card.id)
+    if (older) {
+      older.role = uniqueText([older.role, card.role]).join(' / ').slice(0, 240)
+      if (!older.photo) older.photo = card.photo
+    } else people.set(card.id, card)
+  }
+  return [...people.values()].slice(0, 12)
+}
+
+function mapCrew(credits: TmdbCredits, creators: TmdbPerson[]): CreditPerson[] {
+  const priorities = Object.keys(crewRoles)
+  const people = new Map<number, { person: TmdbPerson; jobs: Set<string> }>()
+  const candidates = [...creators.map(p => ({ ...p, job: 'Creator' })), ...(credits.crew ?? [])]
+  for (const person of candidates) {
+    if (!personCard(person, '')) continue
+    const jobs = uniqueText([person.job, ...(person.jobs ?? []).map(j => j.job)])
+      .filter(j => Object.hasOwn(crewRoles, j))
+    if (!jobs.length) continue
+    const existing = people.get(person.id!)
+    if (existing) {
+      jobs.forEach(j => existing.jobs.add(j))
+      if (!existing.person.profile_path && person.profile_path) existing.person = person
+    } else people.set(person.id!, { person, jobs: new Set(jobs) })
+  }
+  const ranked = [...people.values()].map(p => ({
+    ...p, jobs: [...p.jobs].sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b)),
+  })).sort((a,b) => priorities.indexOf(a.jobs[0]) - priorities.indexOf(b.jobs[0]))
+
+  // Lead with one person per major craft, then fill remaining slots in priority
+  // order. Large TV crews should not crowd out the composer or cinematographer.
+  const selected = new Map<number, typeof ranked[number]>()
+  for (const job of priorities) {
+    const member = ranked.find(p => p.jobs.includes(job))
+    if (member && selected.size < 10) selected.set(member.person.id!, member)
+  }
+  for (const member of ranked) {
+    if (selected.size >= 10) break
+    selected.set(member.person.id!, member)
+  }
+  return [...selected.values()].map(p => personCard(p.person,
+    uniqueText(p.jobs.map(j => crewRoles[j])).slice(0, 3).join(' · '))!)
+}
+
+function mapDetails(item: TmdbItem, type: MediaType) {
+  const credits = type === 'tv' ? item.aggregate_credits ?? item.credits ?? {} : item.credits ?? {}
+  const cards = new Map<string, Card & { id: string }>()
+  for (const related of [...(item.recommendations?.results ?? []), ...(item.similar?.results ?? [])]) {
+    if (related.id === item.id || (related.media_type && related.media_type !== type)) continue
+    const card = mapCard(related, type)
+    if (!card || cards.has(card.catalog_key)) continue
+    cards.set(card.catalog_key, { ...card, id: card.catalog_key, overview: card.overview.slice(0, 2400),
+      poster: card.poster?.replace('/w500/', '/w342/') ?? null })
+    if (cards.size >= 6) break
+  }
+  return {
+    available: true,
+    backdrop: typeof item.backdrop_path === 'string' && /^\/[A-Za-z0-9_.-]+$/.test(item.backdrop_path)
+      ? 'https://image.tmdb.org/t/p/w780' + item.backdrop_path : null,
+    cast: mapCast(credits),
+    crew: mapCrew(credits, type === 'tv' ? item.created_by ?? [] : []),
+    similar: [...cards.values()],
+  }
+}
+
 async function tmdb<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   const url = new URL('https://api.themoviedb.org/3/' + path)
   url.search = new URLSearchParams({ language: 'ru-RU', ...params }).toString()
@@ -108,7 +232,7 @@ Deno.serve(async req => {
     if (body.action === 'status') return json({ configured, canSeed })
     if (!configured) return json({ error: 'TMDB_READ_TOKEN не настроен' }, 503)
 
-    if (body.action === 'search' || body.action === 'resolve') {
+    if (body.action === 'search' || body.action === 'resolve' || body.action === 'details') {
       const { data: allowed, error } = await db.rpc('consume_catalog_request', { p_user: authData.user.id })
       if (error) throw new Error('Не удалось проверить лимит запросов')
       if (!allowed) return json({ error: 'Слишком много запросов. Подождите минуту.' }, 429)
@@ -146,6 +270,37 @@ Deno.serve(async req => {
         .select('media:media_catalog(*)').eq('alias_key', card.catalog_key).single()
       if (readError || !data?.media) throw new Error('Не удалось получить карточку каталога')
       return json({ item: data.media })
+    }
+
+    if (body.action === 'details') {
+      const key = typeof body.key === 'string' ? body.key : ''
+      const type = body.type
+      if (!key || key.length > 512 || (type !== 'movie' && type !== 'tv')) {
+        return json({ error: 'Неверный идентификатор' }, 400)
+      }
+      const keyPattern = /^tmdb:(movie|tv):([1-9][0-9]{0,11})$/
+      let match = keyPattern.exec(key)
+      if (match && match[1] !== type) return json({ error: 'Неверный тип карточки' }, 400)
+      if (!match && key.startsWith('tmdb:')) return json({ error: 'Неверный идентификатор' }, 400)
+      if (!match) {
+        // Old Kinopoisk/manual cards are resolved only through a verified alias;
+        // never guess a TMDB film from a similar title.
+        const { data: row, error } = await db.from('media_catalog')
+          .select('id').eq('catalog_key', key).eq('type', type).maybeSingle()
+        if (error) throw new Error('Не удалось сопоставить каталог')
+        if (row) {
+          const { data: aliases, error: aliasError } = await db.from('catalog_aliases')
+            .select('alias_key').eq('media_id', row.id).like('alias_key', 'tmdb:' + type + ':%').limit(2)
+          if (aliasError) throw new Error('Не удалось сопоставить каталог')
+          if (aliases?.length === 1) match = keyPattern.exec(aliases[0].alias_key)
+        }
+      }
+      if (!match) return json({ details: { available: false, cast: [], crew: [], similar: [] } })
+      const id = match[2]
+      const append = type === 'tv' ? 'aggregate_credits,recommendations,similar' : 'credits,recommendations,similar'
+      const item = await tmdb<TmdbItem>(`${type}/${id}`, { append_to_response: append })
+      if (item.adult || item.id !== Number(id)) return json({ details: { available: false, cast: [], crew: [], similar: [] } })
+      return json({ details: mapDetails(item, type) })
     }
 
     if (body.action === 'seed') {
