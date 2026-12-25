@@ -3,7 +3,7 @@ import {
   BookOpen, ChevronDown, Heart, MessageCircle, PenLine, RefreshCw,
   Search, Star, Trash2, Trophy, UsersRound, Film, Lock, Check, UserPlus,
 } from 'lucide-react'
-import { Avatar, Modal, Poster, MediaExtras, MediaShareButton } from './components'
+import { Avatar, Modal, Poster, MediaExtras, MediaShareButton, MediaHero } from './components'
 import { fetchMediaExtras } from './db'
 import {
   addComment, COMMENT_PAGE_SIZE, deleteComment, deleteReview, feedError,
@@ -241,16 +241,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
 function MediaDetail({ media, onClose }: { media: Media; onClose: () => void }) {
   return (
     <Modal title={media.title} onClose={onClose} mediaDetails>
-      <div className="selected-media">
-        <Poster media={media} />
-        <div><h3>{media.title}</h3>
-          <p>{media.year || '—'} · {media.type === 'movie' ? 'Фильм' : 'Сериал'}</p>
-          <p>{media.genres.join(' · ')}</p>
-          {media.creator && <p>{media.creator}</p>}
-          {media.runtime && <p>{media.runtime} мин.</p>}
-        </div>
-      </div>
-      {media.overview && <p className="muted">{media.overview}</p>}
+      <MediaHero media={media} />
       <MediaExtras key={media.catalog_key} media={media} enabled />
     </Modal>
   )
