@@ -21,6 +21,7 @@ import {
   Sun,
   Camera,
   Trash2,
+  Trophy,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -34,6 +35,7 @@ import {
   ReadEntry,
   stats,
 } from './components'
+import { TierList, applyTopPlacements, moveTopLocally } from './TierList'
 import { demoEntries, demoProfile, sampleEntries, samplePeople } from './demo'
 import {
   fetchEntries,
@@ -48,8 +50,9 @@ import {
   superConfigured,
   updateProfile,
   prepareAvatar,
+  moveTopEntry,
 } from './db'
-import type { AvatarChange, Entry, EntryFields, Media, Page, Profile, Status } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, Page, Profile, Status, TopMove } from './types'
 import { formatRating, statusForMedia } from './types'
 
 const nav: { id: Page; label: string; icon: typeof Film }[] = [
@@ -57,6 +60,7 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'library', label: 'Медиатека', icon: LibraryBig },
   { id: 'planned', label: 'Хочу посмотреть', icon: Bookmark },
   { id: 'favorites', label: 'Избранное', icon: Heart },
+  { id: 'top', label: 'Мой Топ', icon: Trophy },
   { id: 'people', label: 'Пользователи', icon: UsersRound },
   { id: 'compare', label: 'Сравнение', icon: GitCompareArrows },
   { id: 'settings', label: 'Настройки', icon: Settings },
@@ -692,6 +696,8 @@ export default function App() {
         user_id: me.id,
         media,
         updated_at: new Date().toISOString(),
+        top_tier: fields.status === 'watched' ? prev?.top_tier ?? null : null,
+        top_position: fields.status === 'watched' ? prev?.top_position ?? null : null,
       }
       setGuestEntries((old) => [e, ...old.filter((p) => p.media.catalog_key !== media.catalog_key)])
     }
@@ -704,6 +710,16 @@ export default function App() {
       setCloudEntries((prev) => prev.filter((e) => e.id !== id))
     } else setGuestEntries((prev) => prev.filter((e) => e.id !== id))
     setNotice('Удалено из медиатеки.')
+  }
+
+  async function moveTop(move: TopMove) {
+    if (authenticated) {
+      const owner = me.id
+      const updates = await moveTopEntry(move)
+      setCloudEntries(current => applyTopPlacements(current, owner, updates))
+    } else {
+      setGuestEntries(current => moveTopLocally(current, move))
+    }
   }
 
   async function openPerson(p: Profile) {
@@ -780,7 +796,7 @@ export default function App() {
         </button>
         <div className="nav-section">КОЛЛЕКЦИЯ</div>
         <nav>
-          {nav.slice(0, 4).map((n) => (
+          {nav.slice(0, 5).map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
@@ -796,7 +812,7 @@ export default function App() {
         </nav>
         <div className="nav-section social-section">СООБЩЕСТВО</div>
         <nav>
-          {nav.slice(4, 6).map((n) => (
+          {nav.slice(5, 7).map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}
@@ -934,6 +950,9 @@ export default function App() {
                   onAdd={openAdd}
                   onMovie={setEdit}
                 />
+              )}
+              {page === 'top' && (
+                <TierList key={me.id} entries={entries} onMove={moveTop} />
               )}
               {page === 'people' &&
                 (selected ? (
