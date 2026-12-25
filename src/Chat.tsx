@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Bookmark, Check, CheckCheck, Film, MessageCircle, MoreHorizontal, Search, Send, Star, X } from 'lucide-react'
-import { Avatar, Modal, Poster, MediaExtras } from './components'
+import { Avatar, Modal, Poster, MediaExtras, MediaHero } from './components'
 import { resolveCatalogMedia, searchCatalog, searchTmdb } from './db'
 import type { Entry, Media, Profile } from './types'
 import { formatRating } from './types'
@@ -449,10 +449,7 @@ function Conversation({ owner, dialog, entries, onBack, onProfile, onRefresh, on
       </div>}
       {picker && <FilmPicker entries={entries} onPick={film => { setAttachment(film); setPicker(false) }} onClose={() => setPicker(false)} />}
       {details && <Modal title={details.title} onClose={() => setDetails(null)} mediaDetails>
-        <div className="selected-media"><Poster media={details} /><div>
-          <h3>{details.title}</h3><p>{details.year || '—'} · {details.type === 'tv' ? 'Сериал' : 'Фильм'}</p>
-          <p>{details.genres.join(' · ')}</p><p>{details.creator}</p></div></div>
-        <p>{details.overview || 'Описание отсутствует.'}</p>
+        <MediaHero media={details} showMissingOverview />
         <MediaExtras key={details.catalog_key} media={details} enabled />
       </Modal>}
     </section>
