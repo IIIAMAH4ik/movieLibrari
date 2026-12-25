@@ -36,7 +36,7 @@ export type Profile = {
 export type AvatarChange = Blob | null | undefined
 // Editing a card never writes the independently saved favorite flag.
 export type EntryFields = Pick<Entry, 'status'|'rating'|'watched_date'|'review'>
-export type Page = 'dashboard'|'library'|'planned'|'favorites'|'top'|'reviews'|'feed'|'people'|'compare'|'settings'
+export type Page = 'dashboard'|'library'|'planned'|'tonight'|'favorites'|'top'|'reviews'|'feed'|'people'|'compare'|'settings'
 export const statusLabels: Record<Status,string> = {watched:'Просмотрено',watching:'Смотрю',planned:'В планах'}
 
 // Старые записи фильмов со статусом ‘Смотрю’ считаем запланированными.
