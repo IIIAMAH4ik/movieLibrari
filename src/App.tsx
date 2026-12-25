@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BarChart3,
   LibraryBig,
@@ -19,6 +19,8 @@ import {
   Info,
   Moon,
   Sun,
+  Camera,
+  Trash2,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -45,8 +47,9 @@ import {
   supabase,
   superConfigured,
   updateProfile,
+  prepareAvatar,
 } from './db'
-import type { Entry, EntryFields, Media, Page, Profile, Status } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, Page, Profile, Status } from './types'
 import { formatRating, statusForMedia } from './types'
 
 const nav: { id: Page; label: string; icon: typeof Film }[] = [
@@ -280,7 +283,7 @@ function SettingsPage({
 }: {
   profile: Profile
   authenticated: boolean
-  onSave: (p: Profile) => Promise<void>
+  onSave: (p: Profile, avatarChange?: AvatarChange) => Promise<void>
   onAuth: () => void
   onLogout: () => void
   onReset: () => void
@@ -290,6 +293,52 @@ function SettingsPage({
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   useEffect(() => setDraft(profile), [profile])
+  const avatarInput = useRef<HTMLInputElement>(null)
+  const [avatarChange, setAvatarChange] = useState<AvatarChange>(undefined)
+  const [avatarPreview, setAvatarPreview] = useState<{ blob: Blob; url: string } | null>(null)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  useEffect(() => {
+    if (!avatarChange) {
+      setAvatarPreview(null)
+      return
+    }
+    const url = URL.createObjectURL(avatarChange)
+    setAvatarPreview({ blob: avatarChange, url })
+    return () => URL.revokeObjectURL(url)
+  }, [avatarChange])
+  const avatarPreviewUrl = avatarChange === null ? null
+    : avatarChange ? (avatarPreview?.blob === avatarChange ? avatarPreview.url : null)
+      : undefined
+  const hasAvatar = avatarChange !== undefined ? avatarChange !== null : Boolean(profile.avatar_path)
+
+  async function pickAvatar(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || busy || avatarBusy) return
+    setAvatarBusy(true)
+    setAvatarError('')
+    setOk('')
+    try {
+      setAvatarChange(await prepareAvatar(file))
+    } catch (error) {
+      setAvatarError(errorText(error))
+    } finally {
+      setAvatarBusy(false)
+    }
+  }
+
+  function removeAvatar() {
+    // If the user only selected an unsaved image, reset to their existing state when possible.
+    setAvatarChange(profile.avatar_path ? null : undefined)
+    setAvatarError('')
+    setOk('')
+  }
+
+  function cancelAvatarChange() {
+    setAvatarChange(undefined)
+    setAvatarError('')
+  }
   const [tmdbStatus, setTmdbStatus] = useState<{ configured: boolean; canSeed: boolean } | null>(null)
   const [catalogSize, setCatalogSize] = useState<number | null>(null)
   const [seedBusy, setSeedBusy] = useState(false)
@@ -329,11 +378,14 @@ function SettingsPage({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (busy || avatarBusy) return
     setBusy(true)
     setError('')
     setOk('')
     try {
-      await onSave(draft)
+      await onSave(draft, avatarChange)
+      setAvatarChange(undefined)
+      setAvatarError('')
       setOk('Изменения сохранены.')
     } catch (e) {
       setError(errorText(e))
@@ -353,9 +405,49 @@ function SettingsPage({
         <section className="panel">
           <div className="panel-head">
             <h2>Профиль</h2>
-            <Avatar profile={profile} size={48} />
+            {!authenticated && <Avatar profile={profile} size={48} />}
           </div>
           <form className="form-grid" onSubmit={submit}>
+            {authenticated && (
+              <div className="avatar-editor">
+                <Avatar profile={draft} size={76} previewUrl={avatarPreviewUrl} />
+                <div className="avatar-editor-body">
+                  <div className="avatar-editor-actions">
+                    <input
+                      ref={avatarInput}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      aria-label="Выбрать аватарку"
+                      hidden
+                      disabled={busy || avatarBusy}
+                      onChange={pickAvatar}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => avatarInput.current?.click()}
+                      disabled={busy || avatarBusy}
+                    >
+                      <Camera size={16} />
+                      {avatarBusy ? 'Обработка…' : hasAvatar ? 'Заменить фото' : 'Добавить фото'}
+                    </button>
+                    {hasAvatar && (
+                      <button type="button" className="danger" onClick={removeAvatar} disabled={busy || avatarBusy}>
+                        <Trash2 size={16} /> Удалить
+                      </button>
+                    )}
+                    {avatarChange !== undefined && (
+                      <button type="button" className="text-button" onClick={cancelAvatarChange} disabled={busy || avatarBusy}>
+                        Отменить
+                      </button>
+                    )}
+                  </div>
+                  <p className="muted small">JPG, PNG или WebP до 10 МБ. Фото будет обрезано по центру.</p>
+                  {avatarChange !== undefined && <p className="muted small" role="status">Нажми «Сохранить изменения», чтобы применить фото.</p>}
+                  {avatarError && <p className="error" role="alert">{avatarError}</p>}
+                </div>
+              </div>
+            )}
             <label>
               Имя
               <input
@@ -387,7 +479,7 @@ function SettingsPage({
             </p>
             {error && <p className="error">{error}</p>}
             {ok && <p className="success">{ok}</p>}
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || avatarBusy}>
               {busy ? 'Сохранение…' : 'Сохранить изменения'}
             </button>
           </form>
@@ -644,9 +736,9 @@ export default function App() {
     }
   }
 
-  async function saveProfile(p: Profile) {
+  async function saveProfile(p: Profile, avatarChange?: AvatarChange) {
     if (authenticated) {
-      const saved = await updateProfile(p)
+      const saved = await updateProfile(p, avatarChange)
       setCloudProfile(saved)
       setCloudPeople((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)])
     } else setGuestProfile(p)
