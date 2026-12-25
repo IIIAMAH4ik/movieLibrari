@@ -303,6 +303,85 @@ Deno.serve(async req => {
       return json({ details: mapDetails(item, type) })
     }
 
+    if (body.action === 'tonight') {
+      // Only a bounded set of movie seeds is accepted; each TMDB request consumes
+      // the same per-account quota as search/details. No catalog rows are inserted.
+      const keys = body.keys
+      if (!Array.isArray(keys) || keys.length < 1 || keys.length > 5 ||
+          keys.some(key => typeof key !== 'string' || !key || key.length > 512)) {
+        return json({ error: 'Неверный список фильмов' }, 400)
+      }
+      // Even alias-only or unknown seed requests consume one quota unit.
+      const firstQuota = await db.rpc('consume_catalog_request', { p_user: authData.user.id })
+      if (firstQuota.error) throw new Error('Не удалось проверить лимит запросов')
+      if (!firstQuota.data) return json({ error: 'Слишком много запросов. Подождите минуту.' }, 429)
+      const pattern = /^tmdb:movie:([1-9][0-9]{0,11})$/
+      const ids = new Set<string>()
+      for (const key of new Set<string>(keys)) {
+        let match = pattern.exec(key)
+        if (!match && !key.startsWith('tmdb:')) {
+          const { data: row, error } = await db.from('media_catalog')
+            .select('id').eq('catalog_key', key).eq('type', 'movie').maybeSingle()
+          if (error) throw new Error('Не удалось сопоставить каталог')
+          if (row) {
+            const { data: aliases, error: aliasError } = await db.from('catalog_aliases')
+              .select('alias_key').eq('media_id', row.id).like('alias_key', 'tmdb:movie:%').limit(2)
+            if (aliasError) throw new Error('Не удалось сопоставить каталог')
+            if (aliases?.length === 1) match = pattern.exec(aliases[0].alias_key)
+          }
+        }
+        if (match) ids.add(match[1])
+      }
+      if (!ids.size) return json({ items: [] })
+      // Reserve quota before launching upstream requests; on a partially
+      // exhausted quota, return the available subset rather than retrying.
+      const permitted: string[] = []
+      for (const id of ids) {
+        if (!permitted.length) { permitted.push(id); continue }
+        const { data: allowed, error } = await db.rpc('consume_catalog_request', { p_user: authData.user.id })
+        if (error) throw new Error('Не удалось проверить лимит запросов')
+        if (!allowed) break
+        permitted.push(id)
+      }
+      const now = new Date().toISOString().slice(0, 10)
+      const fetched = await Promise.allSettled(permitted.map(async id => {
+        const item = await tmdb<TmdbItem>('movie/' + id, { append_to_response: 'recommendations,similar' })
+        if (item.adult || item.id !== Number(id)) return []
+        const cards = new Map<string, Card>()
+        for (const related of [...(item.recommendations?.results ?? []), ...(item.similar?.results ?? [])]) {
+          if (ids.has(String(related.id)) || (related.media_type && related.media_type !== 'movie') ||
+              !related.release_date || related.release_date > now) continue
+          const card = mapCard(related, 'movie')
+          if (!card || !card.poster || cards.has(card.catalog_key)) continue
+          cards.set(card.catalog_key, { ...card, overview: card.overview.slice(0, 1500) })
+          if (cards.size >= 24) break
+        }
+        return [...cards.values()]
+      }))
+      const lists = fetched.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+      if (!lists.length) throw new Error('Ошибка каталога. Попробуйте позже.')
+      // Round-robin across seed movies: suggestions from a single franchise
+      // should not monopolize the session. The client filters the entire library.
+      const cards = new Map<string, Card>()
+      for (let i = 0; i < 24; i++) {
+        for (const list of lists) {
+          const card = list[i]
+          if (card && !cards.has(card.catalog_key)) cards.set(card.catalog_key, card)
+        }
+      }
+      if (!cards.size) return json({ items: [] })
+      const candidates = [...cards.values()]
+      const { data: aliases, error } = await db.from('catalog_aliases')
+        .select('alias_key, media_id').in('alias_key', candidates.map(card => card.catalog_key))
+      if (error) throw new Error('Не удалось сопоставить каталог')
+      const canonical = new Map<string, string>((aliases ?? []).map(row => [row.alias_key, row.media_id]))
+      // Preserve the TMDB key for links, but return the canonical UUID for
+      // deduplication against older Kinopoisk/imported cards.
+      return json({ items: candidates.map(card => ({
+        ...card, id: canonical.get(card.catalog_key) ?? card.catalog_key,
+      })) })
+    }
+
     if (body.action === 'seed') {
       if (!canSeed) return json({ error: 'Пополнение доступно только владельцу' }, 403)
       const page = Number(body.page)
