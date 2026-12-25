@@ -35,6 +35,8 @@ import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './ty
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
 import { demoMedia } from './demo'
 import { searchCatalog, searchTmdb, resolveCatalogMedia, downloadAvatar } from './db'
+import { MediaExtras } from './MediaExtras'
+export { MediaExtras } from './MediaExtras'
 
 const localPosters = new Set([
   '1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
@@ -883,11 +885,13 @@ export function Modal({
   onClose,
   children,
   wide = false,
+  mediaDetails = false,
 }: {
   title: string
   onClose: () => void
   children: React.ReactNode
   wide?: boolean
+  mediaDetails?: boolean
 }) {
   useEffect(() => {
     const old = document.body.style.overflow
@@ -909,7 +913,7 @@ export function Modal({
       }}
     >
       <div
-        className={'modal ' + (wide ? 'wide' : '')}
+        className={'modal ' + (wide ? 'wide' : '') + (mediaDetails ? ' media-details-modal' : '')}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -1121,7 +1125,7 @@ export function EntryEditor({
     }
   }
   return (
-    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} wide>
+    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} wide mediaDetails={Boolean(media)}>
       {!media && !manual && (
         <>
           <form className="search-row" onSubmit={search}>
@@ -1372,13 +1376,16 @@ export function EntryEditor({
           {error}
         </p>
       )}
+      {media && <MediaExtras key={media.catalog_key} media={media} enabled={authenticated} />}
     </Modal>
   )
 }
 
-export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+export function ReadEntry({ entry, onClose, authenticated = false }: {
+  entry: Entry; onClose: () => void; authenticated?: boolean
+}) {
   return (
-    <Modal title={entry.media.title} onClose={onClose}>
+    <Modal title={entry.media.title} onClose={onClose} mediaDetails>
       <div className="selected-media">
         <Poster media={entry.media} />
         <div>
@@ -1404,6 +1411,7 @@ export function ReadEntry({ entry, onClose }: { entry: Entry; onClose: () => voi
         </p>
       )}
       {entry.media.overview && <p className="muted">{entry.media.overview}</p>}
+      <MediaExtras key={entry.media.catalog_key} media={entry.media} enabled={authenticated} />
     </Modal>
   )
 }
