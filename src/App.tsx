@@ -60,6 +60,7 @@ const nav: { id: Page; label: string; icon: typeof Film }[] = [
 ]
 type ThemeName = 'dark' | 'light'
 
+// Keep legacy storage keys so the rename preserves existing user preferences.
 const THEME_KEY = 'cinestats-theme'
 
 function readTheme(): ThemeName {
@@ -155,7 +156,7 @@ function Auth({
       setBusy(false)
     }
   }
-  const title = mode === 'login' ? 'Вход в CineStats' : 'Создать аккаунт'
+  const title = mode === 'login' ? 'Вход в Mnemovel' : 'Создать аккаунт'
   const content = (
     <>
       {inline && notice && (
@@ -682,7 +683,7 @@ export default function App() {
             <Film size={21} strokeWidth={2.2} />
           </div>
           <span>
-            Cine<span>Stats</span>
+            Mnemo<span>vel</span>
           </span>
         </button>
         <div className="nav-section">КОЛЛЕКЦИЯ</div>
@@ -910,7 +911,7 @@ export default function App() {
             </>
           )}
           <footer>
-            CineStats <span>·</span> Личный киноархив
+            Mnemovel <span>·</span> Личный киноархив
           </footer>
         </main>
       </div>
