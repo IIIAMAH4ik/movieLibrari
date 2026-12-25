@@ -195,9 +195,10 @@ async function cleanupAvatar(id: string, path: string | null | undefined) {
 export async function updateProfile(profile: Profile, avatarChange?: AvatarChange): Promise<Profile> {
   if (!supabase) throw new Error('База не подключена')
   const { id, username, display_name, bio, is_public } = profile
-  const fields: Pick<Profile, 'username' | 'display_name' | 'bio' | 'is_public' | 'avatar_path'> = {
+  const fields: Pick<Profile, 'username' | 'display_name' | 'bio' | 'is_public' | 'avatar_path' | 'allow_messages'> = {
     username, display_name, bio, is_public,
   }
+  if (profile.allow_messages !== undefined) fields.allow_messages = profile.allow_messages
   let previous: string | null = null
   let uploaded: string | null = null
 
