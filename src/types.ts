@@ -8,6 +8,13 @@ export type Media = {
   id: string; catalog_key: string; title: string; type: MediaType; year: number | null
   poster: string | null; genres: string[]; runtime: number | null; overview: string; creator: string
 }
+export type CreditPerson = { id: number; name: string; photo: string | null; role: string }
+export type MediaExtrasData = {
+  available: boolean
+  cast: CreditPerson[]
+  crew: CreditPerson[]
+  similar: Media[]
+}
 export type Entry = {
   id: string; user_id: string; media_id: string; status: Status; rating: number | null
   watched_date: string | null; review: string; favorite: boolean; updated_at: string; media: Media
