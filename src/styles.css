@@ -1281,6 +1281,31 @@ a {
   width: 100%;
 }
 
+.person-actions {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.person-action-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.person-action-row .person-action-icon {
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px;
+  color: var(--accent);
+}
+
+.person-actions .person-message {
+  min-height: 42px;
+}
+
 .profile-header {
   display: flex;
   align-items: center;
