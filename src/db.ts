@@ -51,7 +51,8 @@ export async function fetchProfile(id: string): Promise<Profile | null> {
   return data as Profile | null
 }
 
-export async function saveEntry(userId: string, media: Media, fields: EntryFields): Promise<Entry> {
+// Use the canonical catalog row for all new personal entries.
+async function ensureCatalogMedia(media: Media): Promise<Media> {
   if (!supabase) throw new Error('Подключите Supabase')
   const { id: _ignored, ...input } = media
   const { error: catalogError } = await supabase.from('media_catalog')
@@ -60,9 +61,54 @@ export async function saveEntry(userId: string, media: Media, fields: EntryField
   const { data: catalog, error: findError } = await supabase.from('media_catalog')
     .select('*').eq('catalog_key', media.catalog_key).single()
   if (findError) throw findError
+  return catalog as Media
+}
+
+export async function saveEntry(userId: string, media: Media, fields: EntryFields): Promise<Entry> {
+  if (!supabase) throw new Error('Подключите Supabase')
+  const catalog = await ensureCatalogMedia(media)
   const { data, error } = await supabase.from('entries')
     .upsert({ ...fields, user_id: userId, media_id: catalog.id, updated_at: new Date().toISOString() },
       { onConflict: 'user_id,media_id' })
+    .select(entrySelect).single()
+  if (error) throw error
+  return data as unknown as Entry
+}
+
+// The heart is saved independently: no draft rating, review, date or tier is written.
+export async function saveEntryFavorite(
+  userId: string,
+  media: Media,
+  favorite: boolean,
+  existingId?: string,
+): Promise<Entry> {
+  if (!supabase) throw new Error('Подключите Supabase')
+
+  if (existingId) {
+    const { data, error } = await supabase.from('entries')
+      .update({ favorite }).eq('id', existingId).eq('user_id', userId)
+      .select(entrySelect).single()
+    if (error) throw error
+    return data as unknown as Entry
+  }
+
+  const catalog = await ensureCatalogMedia(media)
+  if (favorite) {
+    // A favorite outside the library starts in the watchlist, never as watched.
+    // Ignore conflicts so another device's personal data is not overwritten.
+    const { data, error } = await supabase.from('entries')
+      .upsert({
+        user_id: userId, media_id: catalog.id, status: 'planned',
+        rating: null, watched_date: null, review: '', favorite: true,
+      }, { onConflict: 'user_id,media_id', ignoreDuplicates: true })
+      .select(entrySelect).maybeSingle()
+    if (error) throw error
+    if (data) return data as unknown as Entry
+  }
+
+  // The entry might have been created on another device in the meantime.
+  const { data, error } = await supabase.from('entries')
+    .update({ favorite }).eq('user_id', userId).eq('media_id', catalog.id)
     .select(entrySelect).single()
   if (error) throw error
   return data as unknown as Entry
