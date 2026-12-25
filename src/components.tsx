@@ -28,6 +28,8 @@ import {
   Copy,
   MessageCircle,
   Trophy,
+  LibraryBig,
+  GitCompareArrows,
 } from 'lucide-react'
 import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
@@ -1463,18 +1465,26 @@ export function People({
               <h3>{p.display_name}</h3>
             </div>
             <p className="person-bio">{p.bio || 'Кинолюбитель'}</p>
-            <button className="secondary" onClick={() => onOpen(p)}>
-              Открыть медиатеку
-            </button>
-            {onOpenTop && <button className="secondary" onClick={() => onOpenTop(p)}>
-              <Trophy size={16} /> Открыть топ
-            </button>}
-            {onMessage && <button className="secondary person-message" disabled={Boolean(messageBusyId)} onClick={() => onMessage(p)}>
-              <MessageCircle size={16} /> {messageBusyId === p.id ? 'Открытие…' : 'Написать'}
-            </button>}
-            <button className="text-button" onClick={() => onCompare(p)}>
-              Сравнить оценки
-            </button>
+            <div className="person-actions">
+              <div className="person-action-row">
+                <button type="button" className="secondary person-action-icon"
+                  aria-label="Открыть медиатеку" title="Открыть медиатеку" onClick={() => onOpen(p)}>
+                  <LibraryBig size={19} aria-hidden="true" />
+                </button>
+                <button type="button" className="secondary person-action-icon"
+                  aria-label="Сравнить оценки" title="Сравнить оценки" onClick={() => onCompare(p)}>
+                  <GitCompareArrows size={19} aria-hidden="true" />
+                </button>
+                {onOpenTop && <button type="button" className="secondary person-action-icon"
+                  aria-label="Открыть топ" title="Открыть топ" onClick={() => onOpenTop(p)}>
+                  <Trophy size={19} aria-hidden="true" />
+                </button>}
+              </div>
+              {onMessage && <button type="button" className="secondary person-message"
+                disabled={Boolean(messageBusyId)} onClick={() => onMessage(p)}>
+                <MessageCircle size={16} /> {messageBusyId === p.id ? 'Открытие…' : 'Написать'}
+              </button>}
+            </div>
           </div>
         ))}
       </div>
