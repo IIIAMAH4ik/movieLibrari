@@ -343,3 +343,11 @@ export function fetchMediaExtras(media: Pick<Media, 'catalog_key' | 'type'>): Pr
   extrasPending.set(key, request)
   return request
 }
+
+// Recommendations are transient: no inserts into the shared or personal catalog.
+export async function fetchTonightRecommendations(keys: string[]): Promise<Media[]> {
+  if (!keys.length) return []
+  const { items } = await invokeCatalog<{ items: Media[] }>({ action: 'tonight', keys: keys.slice(0, 5) })
+  if (!Array.isArray(items)) throw new Error('Не удалось получить рекомендации.')
+  return items
+}
