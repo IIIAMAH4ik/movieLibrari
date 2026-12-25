@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { Entry, EntryFields, Media, Profile } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, Profile } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -53,13 +53,132 @@ export async function removeEntry(id: string) {
   if (error) throw error
 }
 
-export async function updateProfile(profile: Profile): Promise<Profile> {
+const AVATAR_BUCKET = 'mnemovel-avatars'
+const AVATAR_MAX_BYTES = 128 * 1024
+const AVATAR_SIZE = 256
+
+export async function prepareAvatar(file: File): Promise<Blob> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Выбери изображение JPG, PNG или WebP.')
+  }
+  if (!file.size || file.size > 10 * 1024 * 1024) {
+    throw new Error('Размер исходного изображения должен быть не больше 10 МБ.')
+  }
+
+  const source = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('Не удалось открыть изображение.'))
+      image.src = source
+    })
+    const { naturalWidth: width, naturalHeight: height } = image
+    if (!width || !height || width * height > 40_000_000) {
+      throw new Error('Слишком большое или повреждённое изображение.')
+    }
+
+    // Crop the centre, resize, and re-encode. No original EXIF data is uploaded.
+    const side = Math.min(width, height)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = AVATAR_SIZE
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Браузер не поддерживает обработку изображений.')
+    ctx.fillStyle = '#EEF2F7'
+    ctx.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE)
+    ctx.drawImage(image, (width - side) / 2, (height - side) / 2, side, side,
+      0, 0, AVATAR_SIZE, AVATAR_SIZE)
+
+    for (const quality of [0.88, 0.72, 0.55]) {
+      const jpeg = await new Promise<Blob | null>(resolve =>
+        canvas.toBlob(resolve, 'image/jpeg', quality),
+      )
+      if (jpeg && jpeg.type === 'image/jpeg' && jpeg.size > 0 && jpeg.size <= AVATAR_MAX_BYTES) {
+        return jpeg
+      }
+    }
+    throw new Error('Не удалось сжать изображение до 128 КБ.')
+  } finally {
+    URL.revokeObjectURL(source)
+  }
+}
+
+function isOwnAvatarPath(id: string, path: string | null | undefined): path is string {
+  if (!path || !path.startsWith(id + '/')) return false
+  return /^[0-9a-f-]{36}[.]jpg$/.test(path.slice(id.length + 1))
+}
+
+export async function downloadAvatar(path: string): Promise<Blob> {
   if (!supabase) throw new Error('База не подключена')
-  const { id, ...fields } = profile
-  const { data, error } = await supabase.from('profiles')
-    .update(fields).eq('id', id).select('*').single()
+  const { data, error } = await supabase.storage.from(AVATAR_BUCKET).download(path)
   if (error) throw error
-  return data as Profile
+  return data
+}
+
+async function cleanupAvatar(id: string, path: string | null | undefined) {
+  if (!supabase || !isOwnAvatarPath(id, path)) return
+  try {
+    const { error } = await supabase.storage.from(AVATAR_BUCKET).remove([path])
+    if (error) console.warn('Не удалось удалить неиспользуемую аватарку.')
+  } catch {
+    console.warn('Не удалось удалить неиспользуемую аватарку.')
+  }
+}
+
+export async function updateProfile(profile: Profile, avatarChange?: AvatarChange): Promise<Profile> {
+  if (!supabase) throw new Error('База не подключена')
+  const { id, username, display_name, bio, is_public } = profile
+  const fields: Pick<Profile, 'username' | 'display_name' | 'bio' | 'is_public' | 'avatar_path'> = {
+    username, display_name, bio, is_public,
+  }
+  let previous: string | null = null
+  let uploaded: string | null = null
+
+  if (avatarChange !== undefined) {
+    const latest = await fetchProfile(id)
+    if (!latest) throw new Error('Профиль не найден.')
+    previous = latest.avatar_path ?? null
+    if (avatarChange === null) {
+      fields.avatar_path = null
+    } else {
+      if (avatarChange.type !== 'image/jpeg' || !avatarChange.size || avatarChange.size > AVATAR_MAX_BYTES) {
+        throw new Error('Недопустимый размер или формат аватарки.')
+      }
+      uploaded = id + '/' + crypto.randomUUID() + '.jpg'
+      const { error } = await supabase.storage.from(AVATAR_BUCKET).upload(uploaded, avatarChange, {
+        contentType: 'image/jpeg',
+        cacheControl: '60',
+        upsert: false,
+      })
+      if (error) {
+        await cleanupAvatar(id, uploaded)
+        throw error
+      }
+      fields.avatar_path = uploaded
+    }
+  }
+
+  // The previous file stays available until the profile has been saved successfully.
+  let saved: Profile
+  try {
+    let query = supabase.from('profiles').update(fields).eq('id', id)
+    if (avatarChange !== undefined) {
+      query = previous === null ? query.is('avatar_path', null) : query.eq('avatar_path', previous)
+    }
+    const { data, error } = await query.select('*').single()
+    if (error) throw error
+    saved = data as Profile
+  } catch (error) {
+    if (uploaded) {
+      // The DELETE policy refuses removal of the active avatar, even after an uncertain response.
+      await cleanupAvatar(id, uploaded)
+    }
+    throw error
+  }
+  if (avatarChange !== undefined && previous !== saved.avatar_path) {
+    await cleanupAvatar(id, previous)
+  }
+  return saved
 }
 
 // Общий каталог: без API-ключей в браузере.
