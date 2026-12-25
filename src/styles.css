@@ -41,12 +41,13 @@
   --danger-bg: #41242D;
   --danger-border: #69424D;
   --danger-hover: #58303B;
-  --favorite: #EE9FB6;
+  --favorite: var(--accent);
   --rating: #F2CF91;
   --rating-bg: #34322B;
   --poster-badge-bg: var(--rating-bg);
   --poster-rating: var(--rating);
   --poster-favorite: var(--favorite);
+  --poster-favorite-bg: var(--accent-dark);
   --poster-bg: #28364B;
   --poster-start: #354763;
   --poster-end: #232F47;
@@ -103,12 +104,13 @@
   --danger-bg: #FBE7E9;
   --danger-border: #E6B7BD;
   --danger-hover: #F3D2D8;
-  --favorite: #AD355E;
+  --favorite: var(--accent);
   --rating: #75501C;
   --rating-bg: #F4E9D5;
   --poster-badge-bg: var(--rating-bg);
   --poster-rating: var(--rating);
   --poster-favorite: var(--favorite);
+  --poster-favorite-bg: var(--accent-dark);
   --poster-bg: #DFE7F1;
   --poster-start: #D7E3F0;
   --poster-end: #BDCDE0;
@@ -900,6 +902,7 @@ a {
 .favorite-pill {
   right: auto;
   left: 8px;
+  background: var(--poster-favorite-bg);
   color: var(--poster-favorite);
 }
 
@@ -1704,37 +1707,51 @@ footer span {
   }
 }
 
-/* Сердечко вместо квадратного чекбокса избранного. */
-
-.favorite-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 0;
-  border-radius: 6px;
-  color: var(--text-soft);
-  font-size: 12px;
-  font-weight: 400;
+/* A separate favorite control on the poster, not nested in the card button. */
+.movie-favorite-button {
+  position: absolute;
+  z-index: 1;
+  top: 9px;
+  left: 9px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--poster-favorite-bg);
+  color: var(--poster-favorite);
+  box-shadow: 0 3px 10px var(--shadow-soft);
+  transition: border-color .16s, background-color .16s, color .16s;
 }
 
-.favorite-toggle svg {
+.movie-favorite-button:not(:disabled):hover,
+.movie-favorite-button:focus-visible {
+  border-color: var(--poster-favorite);
+}
+
+.movie-favorite-button svg {
   flex-shrink: 0;
-  fill: none;
-  transition: color .16s, fill .16s;
+  transition: fill .16s;
 }
 
-.favorite-toggle:hover {
-  color: var(--favorite);
+.movie-card-frame .movie-favorite-button:disabled {
+  opacity: .8;
+  cursor: wait;
 }
 
-.favorite-toggle[aria-checked="true"] {
-  color: var(--favorite);
+.movie-card-frame .movie-card:disabled {
+  /* Do not fade the entire poster while a single heart is saving. */
+  opacity: 1;
+  cursor: wait;
 }
 
-.favorite-toggle[aria-checked="true"] svg {
-  fill: currentColor;
+@media (pointer: coarse) {
+  .movie-favorite-button {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 /* Rating distribution: open gradient outline and centered axis accent. */
