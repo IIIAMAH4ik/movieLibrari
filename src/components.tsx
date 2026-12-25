@@ -267,10 +267,10 @@ export function stats(entries: Entry[]) {
   }
 }
 const tooltipStyle = {
-  background: '#20252e',
-  border: '1px solid #353b47',
+  background: 'var(--tooltip-bg)',
+  border: '1px solid var(--line-strong)',
   borderRadius: 10,
-  color: '#f6f4f0',
+  color: 'var(--text)',
   fontSize: 12,
 }
 
@@ -324,9 +324,9 @@ function RatingChartOutline({
           x2={center}
           y2={bottom}
         >
-          <stop offset="0%" stopColor="#b3a5ff" stopOpacity={1} />
-          <stop offset="55%" stopColor="#b3a5ff" stopOpacity={0.5} />
-          <stop offset="100%" stopColor="#b3a5ff" stopOpacity={0.05} />
+          <stop offset="0%" stopColor="var(--chart-hover)" stopOpacity={1} />
+          <stop offset="55%" stopColor="var(--chart-hover)" stopOpacity={0.5} />
+          <stop offset="100%" stopColor="var(--chart-hover)" stopOpacity={0.05} />
         </linearGradient>
       </defs>
       <path
@@ -512,33 +512,37 @@ export function Dashboard({
               <AreaChart data={data} margin={{ left: -20, right: 12, top: 8, bottom: 0 }}>
                 <defs>
                   <linearGradient id="filmFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#a398ff" stopOpacity=".38" />
-                    <stop offset="100%" stopColor="#a398ff" stopOpacity="0" />
+                    <stop offset="0%" stopColor="var(--chart-primary)" stopOpacity=".38" />
+                    <stop offset="100%" stopColor="var(--chart-primary)" stopOpacity="0" />
                   </linearGradient>
                   <linearGradient id="seriesFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#49c7d9" stopOpacity=".28" />
-                    <stop offset="100%" stopColor="#49c7d9" stopOpacity="0" />
+                    <stop offset="0%" stopColor="var(--chart-secondary)" stopOpacity=".28" />
+                    <stop offset="100%" stopColor="var(--chart-secondary)" stopOpacity="0" />
                   </linearGradient>
                 </defs>
-                <CartesianGrid vertical={false} stroke="#292d36" strokeDasharray="4 5" />
+                <CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 5" />
                 <XAxis
                   dataKey="month"
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: '#878d9d', fontSize: 12 }}
+                  tick={{ fill: 'var(--chart-axis)', fontSize: 12 }}
                 />
                 <YAxis
                   allowDecimals={false}
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: '#878d9d', fontSize: 12 }}
+                  tick={{ fill: 'var(--chart-axis)', fontSize: 12 }}
                 />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  itemStyle={{ color: 'var(--text-soft)' }}
+                  labelStyle={{ color: 'var(--text)' }}
+                />
                 <Area
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="Фильмы"
-                  stroke="#a398ff"
+                  stroke="var(--chart-primary)"
                   strokeWidth={2.5}
                   fill="url(#filmFill)"
                 />
@@ -546,7 +550,7 @@ export function Dashboard({
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="Сериалы"
-                  stroke="#49c7d9"
+                  stroke="var(--chart-secondary)"
                   strokeWidth={2.5}
                   fill="url(#seriesFill)"
                 />
@@ -575,7 +579,7 @@ export function Dashboard({
                     <div
                       style={{
                         width: (count / genres[0][1]) * 100 + '%',
-                        background: ['#a398ff', '#77b1dd', '#54c4c2', '#c8a2c8', '#bfaa72'][i],
+                        background: ['var(--chart-primary)', 'var(--chart-genre-2)', 'var(--chart-genre-3)', 'var(--chart-genre-4)', 'var(--chart-genre-5)'][i],
                       }}
                     />
                   </div>
@@ -622,7 +626,7 @@ export function Dashboard({
                 if (selected) onRatingSelect(Number(selected.score))
               }}
             >
-              <CartesianGrid vertical={false} stroke="#292d36" strokeDasharray="3 5" />
+              <CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 5" />
               <XAxis
                 dataKey="score"
                 axisLine={false}
@@ -634,20 +638,20 @@ export function Dashboard({
                 allowDecimals={false}
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: '#878d9d', fontSize: 12 }}
+                tick={{ fill: 'var(--chart-axis)', fontSize: 12 }}
               />
               <Tooltip
                 cursor={<RatingChartOutline />}
                 contentStyle={tooltipStyle}
-                itemStyle={{ color: '#c8cbd6' }}
-                labelStyle={{ color: '#f6f4f0' }}
+                itemStyle={{ color: 'var(--text-soft)' }}
+                labelStyle={{ color: 'var(--text)' }}
                 labelFormatter={(score) => `Оценка ${score}`}
                 formatter={(count) => [count, 'Работ']}
                 wrapperStyle={{ pointerEvents: 'none' }}
               />
               <Bar isAnimationActive={false} dataKey="Оценки" radius={[5, 5, 0, 0]}>
                 {dist.map((d, i) => (
-                  <Cell key={i} fill={i >= 7 ? '#a398ff' : '#51596f'} />
+                  <Cell key={i} fill={i >= 7 ? 'var(--chart-primary)' : 'var(--chart-low)'} />
                 ))}
               </Bar>
             </BarChart>
