@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen, ChevronDown, Heart, MessageCircle, PenLine, RefreshCw,
   Search, Star, Trash2, Trophy, UsersRound, Film, Lock, Check, UserPlus,
+  Bookmark, CalendarDays, Clapperboard, Play, Newspaper,
 } from 'lucide-react'
 import { Avatar, Modal, Poster, MediaExtras, MediaShareButton, MediaHero } from './components'
 import { fetchMediaExtras } from './db'
 import {
-  addComment, COMMENT_PAGE_SIZE, deleteComment, deleteReview, feedError,
+  addNewsToWatchlist, addComment, COMMENT_PAGE_SIZE, deleteComment, deleteReview, feedError,
   FEED_PAGE_SIZE, fetchComments, fetchFeed, fetchReviewStats, saveReview, setReaction,
 } from './feedDb'
-import type { FeedComment, FeedMode, FeedPost, ReviewDraft, ReviewStats } from './feedDb'
+import type { FeedComment, FeedMode, FeedPost, FeedItem, NewsPost, ReviewDraft, ReviewStats } from './feedDb'
 import type { Entry, Media, Profile } from './types'
-import { formatRating } from './types'
+import { formatRating, statusForMedia, statusLabels } from './types'
 
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
@@ -133,7 +134,7 @@ export function ReviewComposer({ entries, existing, onClose, onSaved }: {
 }
 
 function CommentThread({ post, me, onCount, onProfile }: {
-  post: FeedPost; me: Profile; onCount: (delta: number) => void; onProfile: (profile: Profile) => void
+  post: FeedItem; me: Profile; onCount: (delta: number) => void; onProfile: (profile: Profile) => void
 }) {
   const [comments, setComments] = useState<FeedComment[]>([])
   const [draft, setDraft] = useState('')
@@ -150,7 +151,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
     setLoading(true)
     setError('')
     try {
-      const page = await fetchComments(post.id, offset)
+      const page = await fetchComments(post.id, offset, post.kind === 'news')
       if (!mounted.current || id !== request.current) return
       setComments(prev => append ? [...prev, ...page.filter(c => !prev.some(p => p.id === c.id))] : page)
       setMore(page.length === COMMENT_PAGE_SIZE)
@@ -171,7 +172,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
     setBusy(true)
     setError('')
     try {
-      await addComment(post.id, draft)
+      await addComment(post.id, draft, post.kind === 'news')
       if (!mounted.current) return
       setDraft('')
       onCount(1)
@@ -188,7 +189,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
     setBusy(true)
     setError('')
     try {
-      await deleteComment(comment.id)
+      await deleteComment(comment.id, post.kind === 'news')
       if (!mounted.current) return
       setConfirm(null)
       onCount(-1)
@@ -209,7 +210,7 @@ function CommentThread({ post, me, onCount, onProfile }: {
               <button className="text-button feed-name" type="button"
                 disabled={c.author.id === me.id} onClick={() => onProfile(c.author)}>{c.author.display_name}</button>
               <time className="muted small" dateTime={c.created_at}>{dateLabel(c.created_at)}</time>
-              {(c.author.id === me.id || post.author.id === me.id) &&
+              {(c.author.id === me.id || (post.kind !== 'news' && post.author.id === me.id)) &&
                 <button type="button" className="text-button comment-remove" disabled={busy}
                   onClick={() => void remove(c)} title="Удалить комментарий"
                   aria-label={confirm === c.id ? 'Подтвердить удаление комментария' : 'Удалить комментарий'}>
@@ -404,14 +405,122 @@ function PostCard({ post, me, onProfile, onTop, onMedia, onEdit, onDeleted, blog
   )
 }
 
+const newsLabels = {
+  release: 'Премьера', upcoming: 'Скоро', trailer: 'Трейлер', teaser: 'Тизер',
+}
+function newsDateLabel(value: string) {
+  const date = new Date(value + 'T12:00:00Z')
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow',
+  })
+}
+function NewsCard({ post, me, entries, onProfile, onMedia, onEntryAdded }: {
+  post: NewsPost; me: Profile; entries: Entry[]; onProfile: (p: Profile) => void
+  onMedia: (m: Media) => void; onEntryAdded?: (entry: Entry) => void
+}) {
+  const [liked, setLiked] = useState(post.liked)
+  const [likes, setLikes] = useState(post.likes)
+  const [comments, setComments] = useState(post.comments)
+  const [thread, setThread] = useState(false)
+  const [reacting, setReacting] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState<Entry | null>(null)
+  const [error, setError] = useState('')
+  const [coverFailed, setCoverFailed] = useState(false)
+  const busyRef = useRef(false)
+  const entry = entries.find(e => e.media_id === post.media.id ||
+    e.media.catalog_key === post.source_key || e.media.catalog_key === post.media.catalog_key) ?? added
+  const status = entry?.status ?? post.entry_status
+  const cover = !coverFailed && typeof post.backdrop === 'string' &&
+    /^https:\/\/image\.tmdb\.org\/t\/p\/w780\/[A-Za-z0-9_.-]+$/.test(post.backdrop) ? post.backdrop : null
+  const video = typeof post.video_key === 'string' && /^[A-Za-z0-9_-]{11}$/.test(post.video_key)
+    && (post.news_type === 'trailer' || post.news_type === 'teaser')
+    ? 'https://www.youtube.com/watch?v=' + post.video_key : null
+  const Icon = video ? Play : post.news_type === 'upcoming' ? CalendarDays : Clapperboard
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const title = post.news_type === 'release' ? (post.event_date === today ? 'Сегодня премьера «' : 'Премьера «') + post.media.title + '»'
+    : post.news_type === 'upcoming' ? 'Предстоящая премьера «' + post.media.title + '»'
+      : (post.news_type === 'teaser' ? 'Новый тизер ' : 'Новый трейлер ') + '«' + post.media.title + '»'
+  const shareMedia = { ...post.media, catalog_key: post.source_key }
+  useEffect(() => {
+    setLiked(post.liked); setLikes(post.likes); setComments(post.comments)
+    setCoverFailed(false)
+  }, [post])
+  async function react() {
+    if (reacting) return
+    setReacting(true); setError('')
+    try {
+      const result = await setReaction(post.id, !liked, true)
+      setLiked(result.liked); setLikes(result.likes)
+    } catch (e) { setError(feedError(e)) }
+    finally { setReacting(false) }
+  }
+  async function add() {
+    if (busyRef.current || status) return
+    busyRef.current = true
+    setAdding(true); setError('')
+    try {
+      const saved = await addNewsToWatchlist(post.id)
+      if (!saved || saved.user_id !== me.id) throw new Error('Не удалось подтвердить добавление.')
+      setAdded(saved)
+      onEntryAdded?.(saved)
+    } catch (e) { setError(feedError(e)) }
+    finally { busyRef.current = false; setAdding(false) }
+  }
+  const coverContent = cover ? <img className="review-blog-backdrop" src={cover}
+    alt="" loading="lazy" decoding="async" onError={() => setCoverFailed(true)} />
+    : <div className="review-blog-cover-fallback"><Poster media={post.media}/></div>
+  return <article className="panel feed-post news-post">
+    <header className="feed-post-header news-post-header">
+      <div className="news-author">
+        <img src={import.meta.env.BASE_URL + 'mnemovel-icon.png'} width={42} height={42} alt="" />
+        <div><strong>Mnemovel</strong><time dateTime={post.created_at}>{dateLabel(post.created_at)}</time></div>
+      </div>
+      <span className="feed-kind"><Icon size={15}/>{newsLabels[post.news_type]}</span>
+    </header>
+    {video ? <a className="review-blog-cover news-cover" href={video} target="_blank" rel="noopener noreferrer"
+      aria-label={'Смотреть ' + (post.news_type === 'teaser' ? 'тизер' : 'трейлер') + ': ' + post.media.title}>
+      {coverContent}<span className="news-play"><Play size={25} fill="currentColor"/></span>
+    </a> : <button type="button" className="review-blog-cover news-cover" onClick={() => onMedia(shareMedia)}
+      aria-label={'Открыть карточку: ' + post.media.title}>{coverContent}</button>}
+    <div className="news-content">
+      <button type="button" className="news-title" onClick={() => onMedia(shareMedia)}>{title}</button>
+      <div className="news-meta">
+        <span>{post.media.type === 'tv' ? 'Сериал' : 'Фильм'}{post.media.genres.length ? ' · ' + post.media.genres.slice(0,3).join(' · ') : ''}</span>
+        <span>{video ? 'Дата публикации видео' : 'Дата премьеры'}: {newsDateLabel(post.event_date)}</span>
+        <a href={'https://www.themoviedb.org/' + (post.media.type === 'tv' ? 'tv/' : 'movie/') +
+          post.source_key.split(':').at(-1)} target="_blank" rel="noopener noreferrer">Источник: TMDB</a>
+      </div>
+      {video && <a className="secondary news-video-link" href={video} target="_blank" rel="noopener noreferrer">
+        <Play size={16}/> Смотреть {post.news_type === 'teaser' ? 'тизер' : 'трейлер'}</a>}
+      <div className="feed-post-actions news-actions">
+        <button type="button" className={'feed-action' + (liked ? ' liked' : '')}
+          aria-label={liked ? 'Убрать реакцию' : 'Нравится'} aria-pressed={liked}
+          disabled={reacting} onClick={() => void react()}><Heart size={19} fill={liked ? 'currentColor' : 'none'}/> {likes}</button>
+        <button type="button" className={'feed-action' + (thread ? ' active' : '')}
+          aria-label="Комментарии" aria-expanded={thread} onClick={() => setThread(v => !v)}><MessageCircle size={19}/> {comments}</button>
+        <MediaShareButton media={shareMedia}/>
+        <span className="feed-action-spacer"/>
+        <button type="button" className="secondary news-watchlist" disabled={adding || Boolean(status)} onClick={() => void add()}>
+          {status ? <Check size={16}/> : <Bookmark size={16}/>}
+          {adding ? 'Добавление…' : status ? statusLabels[statusForMedia(post.media.type, status)] : 'Хочу посмотреть'}
+        </button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {thread && <CommentThread key={post.id} post={post} me={me} onProfile={onProfile}
+        onCount={delta => setComments(n => Math.max(0,n+delta))}/>}
+    </div>
+  </article>
+}
+
 export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, onSettings, author,
-  mineOnly = false, onMyReviews }: {
+  mineOnly = false, onMyReviews, onEntryAdded }: {
   me: Profile; entries: Entry[]; authenticated: boolean; onPeople: () => void
   onProfile: (p: Profile) => void; onTop: (p: Profile) => void; onSettings: () => void
-  author?: Profile; mineOnly?: boolean; onMyReviews?: () => void
+  author?: Profile; mineOnly?: boolean; onMyReviews?: () => void; onEntryAdded?: (entry: Entry) => void
 }) {
-  const [mode, setMode] = useState<FeedMode>('following')
-  const [posts, setPosts] = useState<FeedPost[]>([])
+  const [mode, setMode] = useState<FeedMode>('all')
+  const [posts, setPosts] = useState<FeedItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
@@ -496,7 +605,7 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
       </>}
       {!mineOnly && !author && <>
         <div className="page-heading feed-heading">
-          <div><h1>Лента</h1><p>Рецензии и активность твоих подписок.</p></div>
+          <div><h1>Лента</h1><p>Новости кино, рецензии и активность твоих подписок.</p></div>
           <button className="primary" type="button" disabled={!me.is_public}
             onClick={() => setComposer('new')}><PenLine size={17} /> Написать рецензию</button>
         </div>
@@ -504,7 +613,7 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
           className="text-button" onClick={onSettings}>Настройки</button></p>}
         <div className="feed-toolbar">
           <div className="people-tabs feed-tabs" aria-label="Фильтр ленты">
-            {([['following', 'Подписки'], ['reviews', 'Рецензии']] as const).map(([id, text]) => (
+            {([['all', 'Всё'], ['following', 'Подписки'], ['reviews', 'Рецензии'], ['news', 'Новости']] as const).map(([id, text]) => (
               <button type="button" key={id} className={mode === id ? 'people-tab-active' : ''}
                 aria-pressed={mode === id} onClick={() => changeMode(id)}>{text}</button>
             ))}
@@ -513,19 +622,22 @@ export function Feed({ me, entries, authenticated, onPeople, onProfile, onTop, o
             aria-label="Обновить ленту" disabled={loading} onClick={() => void load()}><RefreshCw size={18} /></button>
         </div>
       </>}
-      {posts.map(post => <PostCard post={post} key={post.id + ':' + post.updated_at} me={me}
-        blog={mineOnly} onEngagement={mineOnly ? refreshStats : undefined}
-        onProfile={onProfile} onTop={onTop} onMedia={setMedia} onEdit={setComposer}
-        onDeleted={() => { void load(); if (mineOnly) refreshStats() }} />)}
+      {posts.map(post => post.kind === 'news'
+        ? <NewsCard key={'news:' + post.id + ':' + post.updated_at} post={post} me={me}
+          entries={entries} onProfile={onProfile} onMedia={setMedia} onEntryAdded={onEntryAdded}/>
+        : <PostCard post={post} key={post.id + ':' + post.updated_at} me={me}
+          blog={mineOnly} onEngagement={mineOnly ? refreshStats : undefined}
+          onProfile={onProfile} onTop={onTop} onMedia={setMedia} onEdit={setComposer}
+          onDeleted={() => { void load(); if (mineOnly) refreshStats() }} />)}
       {error && <div className="panel feed-load-error"><p className="error" role="alert">{error}</p>
         <button type="button" className="secondary" onClick={() => void load()}>Повторить</button></div>}
       {loading && <p className="loading" role="status">Загрузка…</p>}
       {!loading && !error && !posts.length && (
         <div className="panel feed-empty">
-          {activeMode === 'following' ? <UsersRound size={32} /> : <BookOpen size={32} />}
+          {activeMode === 'news' || activeMode === 'all' ? <Newspaper size={32}/> : activeMode === 'following' ? <UsersRound size={32} /> : <BookOpen size={32} />}
           <h3>{activeMode === 'mine' ? 'У тебя пока нет рецензий' : activeMode === 'profile'
-            ? 'Пока нет рецензий' : activeMode === 'reviews' ? 'В подписках пока нет рецензий' : 'В ленте пока тихо'}</h3>
-          {activeMode === 'following' || activeMode === 'reviews' ? <>
+            ? 'Пока нет рецензий' : activeMode === 'reviews' ? 'В подписках пока нет рецензий' : activeMode === 'news' ? 'Пока нет новых событий' : 'В ленте пока тихо'}</h3>
+          {activeMode === 'following' || activeMode === 'reviews' || activeMode === 'all' ? <>
             <p className="muted">Подпишись на интересных пользователей. Здесь появятся их новые публикации.</p>
             <button type="button" className="secondary" onClick={onPeople}><UsersRound size={17} /> Найти пользователей</button>
           </> : activeMode === 'mine' && me.is_public ? <button className="secondary" type="button"
