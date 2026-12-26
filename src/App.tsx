@@ -910,7 +910,7 @@ export default function App() {
     if (entry.user_id !== chatOwnerRef.current) return
     setCloudEntries(previous => entry.user_id !== chatOwnerRef.current || previous.some(e => e.id === entry.id || e.media.catalog_key === entry.media.catalog_key)
       ? previous : [entry, ...previous])
-    setNotice('Фильм в твоей медиатеке.')
+    setNotice(entry.status === 'watched' ? 'Фильм уже в медиатеке.' : 'Фильм в списке «Хочу посмотреть».')
   }
 
   function closePerson() {
@@ -1199,7 +1199,7 @@ export default function App() {
               {page === 'feed' && (
                 <Feed key={me.id} me={me} entries={entries} authenticated={authenticated}
                   onPeople={feedPeople} onProfile={feedProfile} onTop={p => feedProfile(p, 'top')}
-                  onMyReviews={() => navigate('reviews')}
+                  onMyReviews={() => navigate('reviews')} onEntryAdded={onChatEntryAdded}
                   onSettings={() => navigate('settings')} />
               )}
               {page === 'people' && (
