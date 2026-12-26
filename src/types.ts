@@ -8,6 +8,25 @@ export type Media = {
   id: string; catalog_key: string; title: string; type: MediaType; year: number | null
   poster: string | null; genres: string[]; runtime: number | null; overview: string; creator: string
 }
+// Temporary recommendation metadata; these fields are never saved to media_catalog.
+export type TonightSource = 'preferred' | 'adjacent' | 'explore' | 'era' | 'related' | 'crew' | 'cast'
+export type TonightRequest = {
+  keys: string[]
+  preferred: number[]
+  adjacent: number[]
+  avoid: number[]
+  decade: number | null
+  rotation: number
+}
+export type TonightCandidate = Media & {
+  vote_count: number
+  vote_average: number
+  sources: TonightSource[]
+  original_title: string
+  credit_name?: string
+  reason?: string
+  category?: 'match' | 'adjacent' | 'explore'
+}
 export type CreditPerson = { id: number; name: string; photo: string | null; role: string }
 export type MediaExtrasData = {
   available: boolean
