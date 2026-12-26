@@ -3,12 +3,12 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowLeft, ArrowRight, Bookmark, Check, ChevronLeft, ExternalLink, Film, RotateCcw, Shuffle, Sparkles, X } from 'lucide-react'
 import { Poster } from './components'
 import { fetchTonightRecommendations } from './db'
-import type { Entry, Media } from './types'
+import type { Entry, Media, TonightCandidate, TonightRequest, TonightSource } from './types'
 import { statusForMedia } from './types'
 
 type Stage = 'swipe' | 'candidates' | 'rolling' | 'result'
 type Decision = { id: string; keep: boolean }
-export type PickerItem = { id: string; media: Media; source: 'planned' | 'recommended' }
+export type PickerItem = { id: string; media: Media; source: 'planned' | 'recommended'; reason?: string }
 export type PickerState = {
   deck: PickerItem[]
   decisions: Decision[]
@@ -24,57 +24,209 @@ type Action =
   | { type: 'spin'; random: number }
   | { type: 'reveal' }
 
-function movieIdentity(media: Media) {
-  return media.year ? media.type + ':' + media.year + ':' +
-    media.title.trim().toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ') : ''
+const GENRES: Record<number, string> = {
+  28: 'Боевик', 12: 'Приключения', 16: 'Мультфильм', 35: 'Комедия', 80: 'Криминал',
+  99: 'Документальный', 18: 'Драма', 10751: 'Семейный', 14: 'Фэнтези', 36: 'История',
+  27: 'Ужасы', 10402: 'Музыка', 9648: 'Детектив', 10749: 'Мелодрама', 878: 'Фантастика',
+  53: 'Триллер', 10752: 'Военный', 37: 'Вестерн',
+}
+const GENRE_IDS = Object.keys(GENRES).map(Number)
+const SOURCE_NAMES: TonightSource[] = ['preferred', 'adjacent', 'explore', 'era', 'related', 'crew', 'cast']
+const MIN_VOTES = 200
+const MIN_RATING = 6.5
+
+function normalized(value: string) {
+  return value.trim().toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ')
 }
 
-export function recommendationSeeds(entries: readonly Entry[], random = Math.random): string[] {
-  const keys = new Map<string, Entry>()
-  for (const entry of entries) {
-    if (entry.status === 'watched' && entry.media.type === 'movie' && !keys.has(entry.media.catalog_key)) {
-      keys.set(entry.media.catalog_key, entry)
+function movieIdentity(media: Media) {
+  return media.year ? media.type + ':' + media.year + ':' + normalized(media.title) : ''
+}
+
+function getGenres(media: Media): number[] {
+  const ids = new Set<number>()
+  for (const raw of media.genres) {
+    const name = normalized(raw)
+    const aliases: Record<string, number[]> = {
+      'боевик и приключения': [28, 12], 'фантастика и фэнтези': [878, 14],
+      'война и политика': [10752], 'детский': [10751], 'мультфильмы': [16],
+      'научная фантастика': [878], 'фантастика и приключения': [878, 12],
+    }
+    const match = GENRE_IDS.find(id => normalized(GENRES[id]) === name)
+    if (match) ids.add(match)
+    else (aliases[name] ?? []).forEach(id => ids.add(id))
+  }
+  return [...ids]
+}
+
+type Preference = { sum: number; count: number }
+export type TasteProfile = {
+  genres: Map<number, Preference>
+  decades: Map<number, Preference>
+  creators: Map<string, Preference>
+  liked: Entry[]
+  watched: number
+}
+function addPreference<K>(map: Map<K, Preference>, key: K, value: number, weight: number) {
+  const stat = map.get(key) ?? { sum: 0, count: 0 }
+  map.set(key, { sum: stat.sum + value * weight, count: stat.count + weight })
+}
+function affinity(stat: Preference | undefined) {
+  return stat ? stat.sum / (stat.count + 2.5) : 0
+}
+
+export function buildTasteProfile(entries: readonly Entry[]): TasteProfile {
+  const profile: TasteProfile = { genres: new Map(), decades: new Map(), creators: new Map(), liked: [], watched: 0 }
+  const watched = [...new Map(entries.filter(entry => entry.status === 'watched')
+    .map(entry => [entry.media.catalog_key, entry])).values()]
+  profile.watched = watched.length
+  const rated = watched.filter(e => typeof e.rating === 'number' && Number.isFinite(e.rating) && e.rating >= 1 && e.rating <= 10)
+  const mean = rated.length ? rated.reduce((n, e) => n + e.rating!, 0) / rated.length : 6.5
+  const baseline = Math.max(5.5, Math.min(7.5, mean))
+  for (const entry of watched) {
+    const rating = entry.rating
+    // A low score is a negative signal even for a frequent genre.
+    let value = rating !== null && Number.isFinite(rating)
+      ? Math.max(-1.6, Math.min(1.6, (rating - baseline) / 2.2)) : 0.06
+    if (rating !== null && rating <= 5) value = Math.min(value, -.55 - (5 - rating) * .14)
+    if (entry.favorite) value += 1.15
+    const weight = entry.media.type === 'movie' ? 1 : .55
+    const genres = getGenres(entry.media)
+    for (const id of genres) addPreference(profile.genres, id, value, weight / Math.sqrt(genres.length))
+    if (entry.media.year && entry.media.year >= 1900)
+      addPreference(profile.decades, Math.floor(entry.media.year / 10) * 10, value, weight)
+    if (entry.media.type === 'movie') {
+      for (const name of entry.media.creator.split(',').map(normalized).filter(Boolean))
+        addPreference(profile.creators, name, value, 1)
+      if (entry.favorite || (rating !== null && rating >= Math.max(7, baseline))) profile.liked.push(entry)
     }
   }
-  const ranked = [...keys.values()].sort((a, b) => Number(b.favorite) - Number(a.favorite) ||
-    (b.rating ?? 0) - (a.rating ?? 0) || b.updated_at.localeCompare(a.updated_at))
-  // Choose two favorites/high ratings, plus three varied films from the best
-  // remaining recent/high-rated works; never ask TMDB about more than five.
-  const fixed = ranked.slice(0, 2)
-  const rest = ranked.slice(2, 20)
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1))
-    ;[rest[i], rest[j]] = [rest[j], rest[i]]
-  }
-  return [...fixed, ...rest.slice(0, 3)].map(entry => entry.media.catalog_key)
+  return profile
 }
 
-function isRecommendation(value: unknown): value is Media {
+export function makeTonightRequest(profile: TasteProfile, rotation: number): TonightRequest {
+  const ranked = GENRE_IDS.map(id => ({ id, score: affinity(profile.genres.get(id)) }))
+    .sort((a,b) => b.score - a.score || a.id - b.id)
+  const preferred = ranked.filter(x => x.score > .025).slice(0, 4).map(x => x.id)
+  const avoid = ranked.filter(x => x.score < -.25 && (profile.genres.get(x.id)?.count ?? 0) >= 1.5)
+    .slice(-4).map(x => x.id)
+  const adjacent = ranked.filter(x => !preferred.includes(x.id) && !avoid.includes(x.id) && x.score >= -.10)
+    // Prefer a genre actually watched over a completely unknown one.
+    .sort((a,b) => b.score - a.score || (profile.genres.get(b.id)?.count ?? 0) - (profile.genres.get(a.id)?.count ?? 0) ||
+      ((GENRE_IDS.indexOf(a.id) + rotation) % GENRE_IDS.length) - ((GENRE_IDS.indexOf(b.id) + rotation) % GENRE_IDS.length))
+    .slice(0, 3).map(x => x.id)
+  const decade = [...profile.decades].sort((a,b) => affinity(b[1]) - affinity(a[1]))
+    .find(([year, stat]) => year <= new Date().getFullYear() && affinity(stat) > .06)?.[0] ?? null
+  const rankedSeeds = [...profile.liked].sort((a,b) =>
+    Number(b.favorite) - Number(a.favorite) || (b.rating ?? 0) - (a.rating ?? 0) ||
+    Number(b.media.catalog_key.startsWith('tmdb:movie:')) - Number(a.media.catalog_key.startsWith('tmdb:movie:')) ||
+    (b.updated_at ?? '').localeCompare(a.updated_at ?? '')).slice(0, 16)
+  const first = rankedSeeds[rotation % Math.min(4, rankedSeeds.length || 1)]
+  const rest = rankedSeeds.filter(e => e !== first).sort((a,b) => {
+    const overlap = (entry: Entry) => getGenres(entry.media).filter(g => first && getGenres(first.media).includes(g)).length
+    return overlap(a) - overlap(b)
+  })
+  const second = rest[rotation % Math.min(4, rest.length || 1)]
+  return { keys: [first, second].filter(Boolean).map(e => e.media.catalog_key), preferred, adjacent, avoid, decade, rotation }
+}
+
+function isRecommendation(value: unknown): value is TonightCandidate {
   if (!value || typeof value !== 'object') return false
-  const m = value as Partial<Media>
+  const m = value as Partial<TonightCandidate>
   return m.type === 'movie' && typeof m.id === 'string' && typeof m.catalog_key === 'string' &&
     /^tmdb:movie:[1-9][0-9]{0,11}$/.test(m.catalog_key) && typeof m.title === 'string' && !!m.title.trim() &&
     (m.year === null || (typeof m.year === 'number' && Number.isInteger(m.year))) &&
     typeof m.poster === 'string' && /^https:\/\/image\.tmdb\.org\/t\/p\/w500\/[\w.-]+$/.test(m.poster) &&
     Array.isArray(m.genres) && m.genres.every(g => typeof g === 'string') &&
-    (m.runtime === null || typeof m.runtime === 'number') && typeof m.overview === 'string' && typeof m.creator === 'string'
+    (m.runtime === null || typeof m.runtime === 'number') && typeof m.overview === 'string' && !!m.overview.trim() &&
+    typeof m.creator === 'string' && typeof m.original_title === 'string' &&
+    typeof m.vote_count === 'number' && Number.isInteger(m.vote_count) && m.vote_count > MIN_VOTES &&
+    typeof m.vote_average === 'number' && Number.isFinite(m.vote_average) && m.vote_average >= MIN_RATING && m.vote_average <= 10 &&
+    Array.isArray(m.sources) && m.sources.every(source => SOURCE_NAMES.includes(source)) &&
+    (m.credit_name === undefined || typeof m.credit_name === 'string')
 }
 
-export function selectRecommendations(entries: readonly Entry[], items: readonly unknown[]): Media[] {
+export function eligibleRecommendations(entries: readonly Entry[], items: readonly unknown[]): TonightCandidate[] {
   const keys = new Set(entries.map(entry => entry.media.catalog_key))
   const ids = new Set(entries.map(entry => entry.media.id))
   const titles = new Set(entries.map(entry => movieIdentity(entry.media)).filter(Boolean))
-  const selected: Media[] = []
+  const selected: TonightCandidate[] = []
   for (const media of items) {
     if (!isRecommendation(media)) continue
     const title = movieIdentity(media)
     if (keys.has(media.catalog_key) || ids.has(media.id) || (title && titles.has(title))) continue
-    keys.add(media.catalog_key)
-    ids.add(media.id)
+    keys.add(media.catalog_key); ids.add(media.id)
     if (title) titles.add(title)
     selected.push(media)
-    if (selected.length >= 10) break
   }
+  return selected
+}
+
+// Discover results don't expose collection IDs. This intentionally conservative
+// heuristic limits obvious named sequel families without treating all similar
+// titles as the same franchise.
+function franchiseKey(media: TonightCandidate) {
+  const title = normalized(media.original_title || media.title)
+  return title.split(/[:：]/)[0].replace(/\s+(?:part\s+|часть\s+|chapter\s+)?(?:[2-9]|[1-9][0-9]|ii|iii|iv|vi|vii|viii|ix|x)$/i, '').trim()
+}
+
+export function selectRecommendations(entries: readonly Entry[], items: readonly unknown[], profile = buildTasteProfile(entries)): TonightCandidate[] {
+  const pool = eligibleRecommendations(entries, items).map(media => {
+    const genres = getGenres(media)
+    const preferences = genres.map(id => affinity(profile.genres.get(id)))
+    const best = Math.max(0, ...preferences)
+    const average = preferences.length ? preferences.reduce((a,b) => a+b, 0) / preferences.length : 0
+    const dislike = Math.min(0, ...preferences)
+    const era = media.year ? affinity(profile.decades.get(Math.floor(media.year / 10) * 10)) : 0
+    const crew = media.credit_name && media.sources.includes('crew')
+      ? Math.max(0, affinity(profile.creators.get(normalized(media.credit_name)))) : 0
+    const related = media.sources.includes('related') ? .14 : 0
+    const participant = media.sources.includes('crew') || media.sources.includes('cast') ? .08 : 0
+    const quality = (media.vote_average - MIN_RATING) / (10 - MIN_RATING) * .32 +
+      Math.min(1, Math.log10(media.vote_count / 201) / 3) * .07
+    const taste = best*.55 + average*.45 + dislike*.24 + era*.15 + crew*.14 + related + participant
+    return { media, genres, best, average, dislike, quality, taste, score: taste + quality, franchise: franchiseKey(media) }
+  })
+  const used = new Set<string>()
+  const genreCounts = new Map<number, number>()
+  const franchiseCounts = new Map<string, number>()
+  const selected: TonightCandidate[] = []
+  const choose = (category: 'match' | 'adjacent' | 'explore') => {
+    const available = pool.filter(x => !used.has(x.media.catalog_key) &&
+      (franchiseCounts.get(x.franchise) ?? 0) < 2)
+    if (!available.length) return
+    const novelty = (x: typeof pool[number]) => x.genres.length
+      ? x.genres.reduce((n,g) => n + 1/(1+(genreCounts.get(g) ?? 0)), 0) / x.genres.length : 0
+    // Discovery is an exploration of a new direction, not a recommendation
+    // of a genre which the member repeatedly disliked.
+    const shortlist = available.filter(x => x.dislike >= -.35 || (x.best >= .35 && x.average > 0))
+    if (!shortlist.length) return
+    const unfamiliar = shortlist.filter(x => x.best < .12 && x.dislike >= -.18)
+    const options = category === 'explore' && unfamiliar.length ? unfamiliar : shortlist
+    const rank = (x: typeof pool[number]) => category === 'match'
+      ? x.score + novelty(x)*.10
+      : category === 'adjacent'
+        ? x.score*.65 + novelty(x)*.38 + (x.media.sources.includes('adjacent') ? .13 : 0)
+        : x.quality + novelty(x)*.40 + x.average*.16 + (x.media.sources.includes('explore') ? .12 : 0)
+    const choice = [...options].sort((a,b) => rank(b) - rank(a) || b.media.vote_average - a.media.vote_average ||
+      a.media.catalog_key.localeCompare(b.media.catalog_key))[0]
+    if (!choice) return
+    used.add(choice.media.catalog_key)
+    franchiseCounts.set(choice.franchise, (franchiseCounts.get(choice.franchise) ?? 0) + 1)
+    choice.genres.forEach(g => genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1))
+    const bestGenre = [...choice.genres].sort((a,b) => affinity(profile.genres.get(b)) - affinity(profile.genres.get(a)))[0]
+    let reason = 'Подборка по рейтингу TMDB'
+    if (category === 'explore' && choice.best < .12 && choice.dislike >= -.18) reason = 'Новое направление' + (bestGenre ? ': ' + GENRES[bestGenre].toLocaleLowerCase('ru') : '')
+    else if (choice.best > .07 && bestGenre) reason = 'По твоим оценкам жанра «' + GENRES[bestGenre] + '»'
+    else if (choice.media.credit_name && choice.media.sources.includes('crew')) reason = 'Из команды понравившегося фильма: ' + choice.media.credit_name
+    else if (choice.media.credit_name && choice.media.sources.includes('cast')) reason = 'Знакомый актёр: ' + choice.media.credit_name
+    else if (choice.media.sources.includes('related')) reason = 'Похож на высоко оценённый фильм'
+    else if (choice.media.sources.includes('era')) reason = 'По периоду твоих просмотров'
+    selected.push({ ...choice.media, reason, category })
+  }
+  for (let i=0; i<6; i++) choose('match')
+  for (let i=0; i<3; i++) choose('adjacent')
+  choose('explore')
   return selected
 }
 
@@ -92,8 +244,8 @@ export function watchDeck(entries: readonly Entry[], recommendations: readonly M
     ids.add(entry.media.id)
     deck.push({ id: entry.id, media: entry.media, source: 'planned' })
   }
-  for (const media of selectRecommendations(entries, recommendations)) {
-    deck.push({ id: 'recommended:' + media.catalog_key, media, source: 'recommended' })
+  for (const media of eligibleRecommendations(entries, recommendations).slice(0, 10)) {
+    deck.push({ id: 'recommended:' + media.catalog_key, media, source: 'recommended', reason: media.reason })
   }
   for (let i = deck.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1))
@@ -137,7 +289,7 @@ export function restorePicker(entries: readonly Entry[], snapshot: unknown, reco
   }
 }
 
-function storageKey(ownerId: string) { return 'mnemovel-tonight-v2:' + ownerId }
+function storageKey(ownerId: string) { return 'mnemovel-tonight-v3:' + ownerId }
 function loadPicker(entries: readonly Entry[], ownerId: string, recommendations: Media[]) {
   try {
     return restorePicker(entries, JSON.parse(sessionStorage.getItem(storageKey(ownerId)) ?? 'null'), recommendations)
@@ -253,6 +405,9 @@ function SwipeCard({ entry, onVote }: { entry: PickerItem; onVote: (id: string, 
           <h2>{entry.media.title}</h2>
           <p>{mediaMeta(entry)}</p>
           {entry.media.genres.length > 0 && <p>{entry.media.genres.join(' · ')}</p>}
+          {entry.source === 'recommended' && isRecommendation(entry.media) &&
+            <p>TMDB {entry.media.vote_average.toFixed(1).replace('.', ',')} · оценок: {entry.media.vote_count.toLocaleString('ru-RU')}</p>}
+          {entry.reason && <p className="watch-recommendation">{entry.reason}</p>}
         </div>
       </article>
     </div>
@@ -267,17 +422,18 @@ type WatchPickerProps = {
   onWatchlist: () => void
   keyboardEnabled?: boolean
 }
-type RecommendationLoad = { status: 'loading' | 'ready' | 'error' | 'skipped'; items: Media[] }
-const pendingRecommendations = new Map<string, Promise<Media[]>>()
+type RecommendationLoad = { status: 'loading' | 'ready' | 'error' | 'skipped'; items: TonightCandidate[] }
+const pendingRecommendations = new Map<string, Promise<TonightCandidate[]>>()
 
-function recommendationCacheKey(ownerId: string) { return 'mnemovel-tonight-recs-v1:' + ownerId }
+function recommendationCacheKey(ownerId: string) { return 'mnemovel-tonight-recs-v2:' + ownerId }
 
 function loadRecommendations(ownerId: string, signature: string, entries: Entry[], enabled: boolean): RecommendationLoad {
   if (!enabled) return { status: 'ready', items: [] }
   try {
     const cached = JSON.parse(sessionStorage.getItem(recommendationCacheKey(ownerId)) ?? 'null')
-    if (cached?.signature === signature && Array.isArray(cached.items)) {
-      return { status: cached.skipped === true ? 'skipped' : 'ready', items: selectRecommendations(entries, cached.items) }
+    if (cached?.signature === signature && Array.isArray(cached.items) && (cached.skipped || cached.items.length)) {
+      const items = eligibleRecommendations(entries, cached.items).slice(0, 10)
+      if (cached.skipped === true || items.length) return { status: cached.skipped === true ? 'skipped' : 'ready', items }
     }
   } catch { /* Optional tab storage. */ }
   return { status: 'loading', items: [] }
@@ -287,35 +443,47 @@ export function WatchPicker(props: WatchPickerProps) {
   // Remount the selection if the underlying library changes; a stale selection
   // must not offer a just-watched movie as a new recommendation.
   const signature = JSON.stringify(props.entries.map(entry =>
-    [entry.id, entry.media.id, entry.media.catalog_key, entry.status, entry.rating, entry.favorite])
+    [entry.id, entry.media.id, entry.media.catalog_key, entry.status, entry.rating, entry.favorite, entry.media.genres, entry.media.year, entry.media.creator])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
   return <RecommendationSession key={props.ownerId + ':' + signature} {...props} signature={signature} />
 }
 
 function RecommendationSession(props: WatchPickerProps & { signature: string }) {
   const { ownerId, entries, authenticated, signature } = props
-  const [seeds] = useState(() => recommendationSeeds(entries))
-  const enabled = Boolean(authenticated && seeds.length)
+  const [profile] = useState(() => buildTasteProfile(entries))
+  const [rotation, setRotation] = useState(() => Math.floor(Math.random() * 24))
+  const enabled = Boolean(authenticated && profile.watched)
   const [load, setLoad] = useState<RecommendationLoad>(() => loadRecommendations(ownerId, signature, entries, enabled))
+  function refresh() {
+    try {
+      sessionStorage.removeItem(recommendationCacheKey(ownerId))
+      sessionStorage.removeItem(storageKey(ownerId))
+    } catch { /* Optional tab storage. */ }
+    setRotation(value => (value + 1) % 24)
+    setLoad({ status: 'loading', items: [] })
+  }
   useEffect(() => {
-    if (load.status !== 'loading') return
+    if (!enabled || load.status !== 'loading') return
     let cancelled = false
-    const pendingKey = ownerId + ':' + JSON.stringify(seeds)
+    const requestProfile = makeTonightRequest(profile, rotation)
+    const pendingKey = ownerId + ':' + JSON.stringify(requestProfile)
     let request = pendingRecommendations.get(pendingKey)
     if (!request) {
-      request = fetchTonightRecommendations(seeds).finally(() => pendingRecommendations.delete(pendingKey))
+      request = fetchTonightRecommendations(requestProfile).finally(() => pendingRecommendations.delete(pendingKey))
       pendingRecommendations.set(pendingKey, request)
     }
     request.then(items => {
       if (cancelled) return
-      const selected = selectRecommendations(entries, items)
-      try {
-        sessionStorage.setItem(recommendationCacheKey(ownerId), JSON.stringify({ signature, items: selected }))
-      } catch { /* Not required for selection. */ }
+      const selected = selectRecommendations(entries, items, profile)
+      if (selected.length) {
+        try {
+          sessionStorage.setItem(recommendationCacheKey(ownerId), JSON.stringify({ signature, items: selected }))
+        } catch { /* Not required for selection. */ }
+      }
       setLoad({ status: 'ready', items: selected })
     }).catch(() => { if (!cancelled) setLoad({ status: 'error', items: [] }) })
     return () => { cancelled = true }
-  }, [load.status, ownerId, signature])
+  }, [load.status, ownerId, signature, rotation, enabled])
   if (load.status === 'loading') return <section className="watch-picker-page">
     <div className="page-heading watch-picker-heading"><div><h1>Фильм на вечер</h1>
       <p>Подбираем до 10 фильмов по твоим просмотрам.</p></div></div>
@@ -334,16 +502,18 @@ function RecommendationSession(props: WatchPickerProps & { signature: string }) 
   return <WatchPickerBoard {...props} recommendations={load.items} recommendationNotice={
     load.status === 'error' ? 'Рекомендации временно недоступны. Можно выбирать из своих планов.' :
     load.status === 'skipped' ? 'Выбор только из твоих планов.' :
-    authenticated && !seeds.length ? 'Рекомендации появятся после добавления просмотренных фильмов.' :
-    enabled && !load.items.length ? 'Пока нет новых похожих фильмов.' : ''
-  } onRetry={load.status === 'error' || load.status === 'skipped' ? () => setLoad({ status: 'loading', items: [] }) : undefined} />
+    authenticated && !profile.watched ? 'Рекомендации появятся после добавления просмотренных фильмов.' :
+    enabled && !load.items.length ? 'Нет новых фильмов по твоему вкусу с более чем 200 оценками и рейтингом от 6,5 на TMDB.' : ''
+  } onRetry={enabled && (load.status !== 'ready' || !load.items.length) ? refresh : undefined}
+    onRefresh={enabled ? refresh : undefined} />
 }
 
 function WatchPickerBoard({ ownerId, entries, onOpenEntry, onWatchlist, keyboardEnabled = true,
-  recommendations, recommendationNotice, onRetry }: WatchPickerProps & {
+  recommendations, recommendationNotice, onRetry, onRefresh }: WatchPickerProps & {
   recommendations: Media[]
   recommendationNotice: string
   onRetry?: () => void
+  onRefresh?: () => void
 }) {
   const [state, setState] = useState(() => loadPicker(entries, ownerId, recommendations))
   const current = state.deck[state.decisions.length]
@@ -352,7 +522,7 @@ function WatchPickerBoard({ ownerId, entries, onOpenEntry, onWatchlist, keyboard
   const remaining = state.deck.length - state.decisions.length
   const dispatch = (action: Action) => setState(previous => transitionPicker(previous, action))
   const vote = (id: string, keep: boolean) => dispatch({ type: 'vote', id, keep })
-  const restart = () => setState(createPicker(entries, recommendations))
+  const restart = () => { if (onRefresh) onRefresh(); else setState(createPicker(entries, recommendations)) }
 
   useEffect(() => {
     try { sessionStorage.setItem(storageKey(ownerId), JSON.stringify(pickerSnapshot(state))) }
@@ -386,7 +556,7 @@ function WatchPickerBoard({ ownerId, entries, onOpenEntry, onWatchlist, keyboard
       <div className="page-heading watch-picker-heading">
         <div><h1>Фильм на вечер</h1><p>Выбери кандидатов из своих планов и рекомендаций.</p></div>
         {state.deck.length > 0 && state.stage !== 'rolling' && <button type="button" className="secondary watch-restart"
-          onClick={restart}><RotateCcw size={16} /> Начать заново</button>}
+          onClick={restart}><RotateCcw size={16} /> {onRefresh ? 'Новая подборка' : 'Начать заново'}</button>}
       </div>
 
       {recommendationNotice && <div className="watch-recommendation-notice" role="status">
@@ -478,6 +648,9 @@ function WatchPickerBoard({ ownerId, entries, onOpenEntry, onWatchlist, keyboard
             <h2>{winner.media.title}</h2>
             <p className="muted">{mediaMeta(winner)}</p>
             {winner.media.genres.length > 0 && <p className="muted">{winner.media.genres.join(' · ')}</p>}
+            {winner.source === 'recommended' && isRecommendation(winner.media) &&
+              <p className="muted">TMDB {winner.media.vote_average.toFixed(1).replace('.', ',')} · оценок: {winner.media.vote_count.toLocaleString('ru-RU')}</p>}
+            {winner.reason && <p className="watch-recommendation">{winner.reason}</p>}
           </div>
           {winner.source === 'recommended' && winner.media.overview && <p className="watch-winner-overview">{winner.media.overview}</p>}
           <div className="watch-result-actions">
