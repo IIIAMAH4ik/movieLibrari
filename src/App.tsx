@@ -63,8 +63,8 @@ import {
   prepareAvatar,
   moveTopEntry,
 } from './db'
-import type { AvatarChange, Entry, EntryFields, Media, Page, Profile, Status, TopMove } from './types'
-import { formatRating, statusForMedia } from './types'
+import type { AvatarChange, Entry, EntryFields, EntryChanges, Media, Page, Profile, Status, TopMove } from './types'
+import { formatRating } from './types'
 
 const nav: { id: Page; label: string; icon: typeof Film }[] = [
   { id: 'dashboard', label: 'Обзор', icon: BarChart3 },
@@ -634,6 +634,8 @@ export default function App() {
   const personRequest = useRef(0)
   const chatOwner = session?.user.id ?? ''
   const chatOwnerRef = useRef(chatOwner)
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
   chatOwnerRef.current = chatOwner
   const chatSnapshot: ChatSnapshot = chatInbox?.owner === chatOwner ? chatInbox
     : { owner: chatOwner, dialogs: [], unread: 0, loading: Boolean(chatOwner), error: '' }
@@ -790,32 +792,42 @@ export default function App() {
     setEdit(null)
   }
 
-  async function save(media: Media, fields: EntryFields) {
-    const existing = entries.find(e => e.media.catalog_key === media.catalog_key)
-    if (existing && pendingFavorites[existing.id] !== undefined) {
-      throw new Error('Дождись сохранения избранного.')
-    }
+  async function save(media: Media, fields: EntryFields, changes: EntryChanges, existingId?: string): Promise<Entry> {
+    const owner = me.id
     if (authenticated) {
-      const e = await saveEntry(me.id, media, fields)
-      setCloudEntries((prev) => [e, ...prev.filter((p) => p.id !== e.id)])
-    } else {
-      setGuestEntries((old) => {
-        const prev = old.find(e => e.media.catalog_key === media.catalog_key)
-        const e: Entry = {
-          ...fields,
-          favorite: prev?.favorite ?? false,
-          id: prev?.id ?? crypto.randomUUID(),
-          media_id: media.id,
-          user_id: me.id,
-          media,
-          updated_at: new Date().toISOString(),
-          top_tier: fields.status === 'watched' ? prev?.top_tier ?? null : null,
-          top_position: fields.status === 'watched' ? prev?.top_position ?? null : null,
-        }
-        return [e, ...old.filter(p => p.media.catalog_key !== media.catalog_key)]
+      const e = await saveEntry(owner, media, fields, changes, existingId)
+      if (chatOwnerRef.current !== owner) throw new Error('Аккаунт изменился.')
+      setCloudEntries(previous => {
+        const prev = previous.find(p => p.id === e.id)
+        // Heart updates own that flag even if they complete concurrently.
+        const next = prev ? { ...e, favorite: prev.favorite } : e
+        return [next, ...previous.filter(p => p.id !== e.id)]
       })
+      return e
     }
-    setNotice('Сохранено в медиатеке.')
+    const prev = entriesRef.current.find(e => e.id === existingId || e.media.catalog_key === media.catalog_key)
+    const personal = prev ? {
+      status: prev.status, rating: prev.rating, watched_date: prev.watched_date, review: prev.review,
+      ...changes,
+    } : fields
+    const e: Entry = {
+      ...personal,
+      favorite: prev?.favorite ?? false,
+      id: prev?.id ?? crypto.randomUUID(),
+      media_id: media.id,
+      user_id: owner,
+      media,
+      updated_at: new Date().toISOString(),
+      top_tier: personal.status === 'watched' ? prev?.top_tier ?? null : null,
+      top_position: personal.status === 'watched' ? prev?.top_position ?? null : null,
+    }
+    entriesRef.current = [e, ...entriesRef.current.filter(p => p.id !== e.id && p.media.catalog_key !== media.catalog_key)]
+    setGuestEntries(old => {
+      const latest = old.find(p => p.id === e.id)
+      const next = latest ? { ...e, favorite: latest.favorite } : e
+      return [next, ...old.filter(p => p.id !== e.id && p.media.catalog_key !== media.catalog_key)]
+    })
+    return e
   }
 
   async function toggleFavorite(entry: Entry) {
@@ -1014,7 +1026,7 @@ export default function App() {
               <n.icon size={19} />
               <span>{n.label}</span>
               {n.id === 'planned' && (
-                <small>{entries.filter((e) => statusForMedia(e.media.type, e.status) === 'planned').length}</small>
+                <small>{entries.filter(e => e.status !== 'watched').length}</small>
               )}
             </button>
           ))}
@@ -1135,7 +1147,8 @@ export default function App() {
               {page === 'library' && (
                 <Library
                   key="library"
-                  entries={entries}
+                  entries={entries.filter(e => e.status === 'watched')}
+                  statusScope="watched"
                   title="Моя медиатека"
                   ratingFilter={ratingFilter}
                   onRatingFilterChange={setRatingFilter}
@@ -1148,7 +1161,8 @@ export default function App() {
               {page === 'planned' && (
                 <Library
                   key="planned"
-                  entries={entries.filter((e) => e.status === 'planned' || e.status === 'watching')}
+                  entries={entries.filter(e => e.status !== 'watched')}
+                  statusScope="planned"
                   title="Хочу посмотреть"
                   subtitle="Список будущих и текущих просмотров"
                   onAdd={openAdd}
@@ -1253,7 +1267,7 @@ export default function App() {
                       ) : personView === 'top' ? (
                         <PublicTierList key={selected.id} entries={otherEntries} onMovie={setRead} />
                       ) : (
-                        <Library key={selected.id} entries={otherEntries} title="Медиатека"
+                        <Library key={selected.id} entries={otherEntries.filter(e => e.status === 'watched')} statusScope="watched" title="Медиатека"
                           subtitle={stats(otherEntries).watched.length + ' просмотров · Средняя оценка ' + formatRating(stats(otherEntries).average)}
                           onMovie={setRead} readOnly />
                       )}
