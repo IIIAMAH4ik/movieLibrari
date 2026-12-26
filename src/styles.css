@@ -3361,3 +3361,47 @@ footer span {
 }
 
 .entry-editor-actions { justify-content: flex-start; }
+
+/* Mnemovel / news: real TMDB backdrops, consistent theme tokens. */
+.feed-post.news-post { padding: 0; gap: 0; overflow: hidden; }
+.news-post-header { padding: 16px 20px; }
+.news-author { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.news-author > img { flex-shrink: 0; border-radius: 10px; border: 1px solid var(--line); }
+.news-author > div { display: grid; gap: 4px; }
+.news-author strong { font-size: 14px; }
+.news-author time { font-size: 12px; color: var(--muted); }
+.news-cover { position: relative; isolation: isolate; width: 100%; aspect-ratio: 16 / 9; }
+.news-play {
+  display: grid; place-items: center; position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%,-50%); width: 58px; height: 58px;
+  border-radius: 50%; background: #10182bdb; color: #eef2f7;
+  border: 1px solid #eef2f75c; box-shadow: 0 5px 24px #0004;
+}
+.news-cover:hover .news-play { background: #303f57; }
+.news-content { display: grid; gap: 12px; padding: 18px 20px; min-width: 0; }
+.news-title { padding: 0; border: 0; background: none; color: var(--text); text-align: left;
+  font-size: 20px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.news-title:hover { color: var(--accent); }
+.news-meta { display: grid; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.news-meta a { color: var(--text-subtle); width: fit-content; text-decoration: none; }
+.news-meta a:hover { text-decoration: underline; }
+.news-video-link { text-decoration: none; width: fit-content; display: inline-flex; align-items: center; gap: 8px; }
+.news-actions { flex-wrap: wrap; gap: 11px; }
+.news-watchlist { font-size: 13px; white-space: nowrap; }
+.news-actions .media-share-control { position: relative; }
+.news-actions .media-share-button { border: 0; background: transparent; padding: 5px 2px;
+  width: auto; height: auto; color: var(--text-subtle); box-shadow: none; backdrop-filter: none; }
+.news-actions .media-share-button--copied { color: var(--success); }
+.news-actions .media-share-button:hover { color: var(--accent); }
+@media(max-width:700px) {
+  .news-post-header { padding: 12px 14px; }
+  .news-content { padding: 14px; gap: 10px; }
+  .news-title { font-size: 18px; }
+  .news-play { width: 48px; height: 48px; }
+  .news-actions { gap: 9px; }
+  .news-watchlist { padding-inline: 9px; font-size: 12px; }
+}
+@media(max-width:360px) {
+  .news-actions .feed-action-spacer { display: none; }
+  .news-watchlist { width: 100%; justify-content: center; }
+}
