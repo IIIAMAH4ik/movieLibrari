@@ -573,7 +573,7 @@ function WatchPickerBoard({ ownerId, entries, onOpenEntry, onWatchlist, keyboard
       ) : state.stage === 'swipe' && current ? (
         <div className="watch-swipe-view">
           <div className="watch-progress">
-            <p className="watch-source-count">В планах: {state.deck.filter(item => item.source === 'planned').length}
+            <p className="watch-source-count">Хочу посмотреть: {state.deck.filter(item => item.source === 'planned').length}
               {' · '}Рекомендации: {state.deck.filter(item => item.source === 'recommended').length}</p>
             <div className="watch-progress-top">
               <span>{state.decisions.length + 1} из {state.deck.length}</span>
