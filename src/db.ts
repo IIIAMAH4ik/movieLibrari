@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AvatarChange, Entry, EntryFields, Media, MediaExtrasData, Profile, TopMove, TopPlacement } from './types'
+import type { AvatarChange, Entry, EntryFields, Media, MediaExtrasData, Profile, TopMove, TopPlacement, TonightRequest, TonightCandidate } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -345,9 +345,8 @@ export function fetchMediaExtras(media: Pick<Media, 'catalog_key' | 'type'>): Pr
 }
 
 // Recommendations are transient: no inserts into the shared or personal catalog.
-export async function fetchTonightRecommendations(keys: string[]): Promise<Media[]> {
-  if (!keys.length) return []
-  const { items } = await invokeCatalog<{ items: Media[] }>({ action: 'tonight', keys: keys.slice(0, 5) })
+export async function fetchTonightRecommendations(profile: TonightRequest): Promise<TonightCandidate[]> {
+  const { items } = await invokeCatalog<{ items: TonightCandidate[] }>({ action: 'tonight-personalized', ...profile })
   if (!Array.isArray(items)) throw new Error('Не удалось получить рекомендации.')
   return items
 }
