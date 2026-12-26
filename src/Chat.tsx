@@ -186,7 +186,7 @@ function SharedFilm({ message, entries, onAdd, onDetails }: {
   const [error, setError] = useState('')
   const film = message.media
   if (!film) return <p className="muted">Карточка фильма недоступна.</p>
-  const exists = entries.some(e => e.media_id === film.id || e.media.catalog_key === film.catalog_key)
+  const exists = entries.find(e => e.media_id === film.id || e.media.catalog_key === film.catalog_key)
   async function add() {
     if (busy || exists) return
     setBusy(true); setError('')
@@ -207,9 +207,9 @@ function SharedFilm({ message, entries, onAdd, onDetails }: {
             <Star size={15} fill="currentColor" /> {formatRating(message.shared_rating)}
           </span>
         )}
-        <button className="secondary chat-add-film" disabled={busy || exists} onClick={() => void add()}>
+        <button className="secondary chat-add-film" disabled={busy || Boolean(exists)} onClick={() => void add()}>
           {exists ? <Check size={15} /> : <Bookmark size={15} />}
-          {busy ? 'Добавление…' : exists ? 'В медиатеке' : 'Хочу посмотреть'}
+          {busy ? 'Добавление…' : exists?.status === 'watched' ? 'В медиатеке' : exists?.status === 'watching' && film.type === 'tv' ? 'Смотрю' : 'Хочу посмотреть'}
         </button>
         {error && <span className="error small" role="alert">{error}</span>}
       </div>
