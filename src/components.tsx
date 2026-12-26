@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Area,
@@ -31,7 +31,7 @@ import {
   LibraryBig,
   GitCompareArrows,
 } from 'lucide-react'
-import type { Entry, EntryFields, Media, MediaType, Profile, Status } from './types'
+import type { Entry, EntryFields, EntryChanges, Media, MediaType, Profile, Status } from './types'
 import { formatRating, statusForMedia, statusLabels, today, round } from './types'
 import { demoMedia } from './demo'
 import { searchCatalog, searchTmdb, resolveCatalogMedia, downloadAvatar } from './db'
@@ -318,7 +318,7 @@ export function Empty({
 
 export function stats(entries: Entry[]) {
   const watched = entries.filter((e) => e.status === 'watched')
-  const rated = entries.filter((e) => e.rating !== null)
+  const rated = watched.filter(e => ratingBucket(e.rating) !== null)
   return {
     movies: watched.filter((e) => e.media.type === 'movie').length,
     series: watched.filter((e) => e.media.type === 'tv').length,
@@ -514,7 +514,7 @@ export function Dashboard({
   const dist = useMemo(
     () => RATING_SCORES.map(rating => ({
       score: String(rating),
-      Оценки: entries.filter((e) => ratingBucket(e.rating) === rating).length,
+      Оценки: entries.filter(e => e.status === 'watched' && ratingBucket(e.rating) === rating).length,
     })),
     [entries]
   )
@@ -746,6 +746,7 @@ export function Library({
   onFavorite,
   pendingFavorites = {},
   readOnly = false,
+  statusScope = 'all',
   ratingFilter = null,
   onRatingFilterChange,
 }: {
@@ -757,6 +758,7 @@ export function Library({
   onFavorite?: (entry: Entry) => void
   pendingFavorites?: Record<string, boolean>
   readOnly?: boolean
+  statusScope?: 'all' | 'watched' | 'planned'
   ratingFilter?: number | null
   onRatingFilterChange?: (rating: number | null) => void
 }) {
@@ -770,6 +772,7 @@ export function Library({
         .filter(
           (e) =>
             (type === 'all' || e.media.type === type) &&
+            (statusScope === 'all' || (statusScope === 'watched' ? e.status === 'watched' : e.status !== 'watched')) &&
             (filter === 'all' || statusForMedia(e.media.type, e.status) === filter) &&
             (ratingFilter === null || ratingBucket(e.rating) === ratingFilter) &&
             [e.media.title, e.media.creator, ...e.media.genres]
@@ -784,7 +787,7 @@ export function Library({
               ? a.media.title.localeCompare(b.media.title, 'ru')
               : b.updated_at.localeCompare(a.updated_at)
         ),
-    [entries, query, type, filter, sort, ratingFilter]
+    [entries, query, type, filter, sort, ratingFilter, statusScope]
   )
   return (
     <>
@@ -830,12 +833,12 @@ export function Library({
             </button>
           ))}
         </div>
-        <select aria-label="Статус" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        {statusScope !== 'watched' && <select aria-label="Статус" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="all">Все статусы</option>
-          <option value="watched">Просмотрено</option>
+          {statusScope === 'all' && <option value="watched">Просмотрено</option>}
           {type !== 'movie' && <option value="watching">Смотрю</option>}
-          <option value="planned">В планах</option>
-        </select>
+          <option value="planned">{statusLabels.planned}</option>
+        </select>}
         {onRatingFilterChange && (
           <select
             aria-label="Оценка"
@@ -977,7 +980,7 @@ export function EntryEditor({
   initial?: Entry
   defaultStatus: Status
   onClose: () => void
-  onSave: (m: Media, f: EntryFields) => Promise<void>
+  onSave: (m: Media, f: EntryFields, changes: EntryChanges, existingId?: string) => Promise<Entry>
   onDelete?: (id: string) => Promise<void>
   existing: Entry[]
   authenticated: boolean
@@ -1013,6 +1016,138 @@ export function EntryEditor({
   const [runtime, setRuntime] = useState('')
   const [searched, setSearched] = useState(false)
   const [catalogNote, setCatalogNote] = useState('')
+
+  const [entryId, setEntryId] = useState(initial?.id)
+  const [started, setStarted] = useState(Boolean(initial))
+  const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveError, setSaveError] = useState('')
+  const [closing, setClosing] = useState(false)
+  const draftRef = useRef(fields)
+  const cardRef = useRef<{ media: Media | null; id?: string; started: boolean }>({
+    media: initial?.media ?? null, id: initial?.id, started: Boolean(initial),
+  })
+  const dirty = useRef<EntryChanges>({})
+  const inFlight = useRef<Promise<boolean> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mounted = useRef(true)
+  const closingRef = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    const warn = (event: BeforeUnloadEvent) => {
+      if (inFlight.current || Object.keys(dirty.current).length) {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      mounted.current = false
+      if (timer.current !== null) clearTimeout(timer.current)
+      window.removeEventListener('beforeunload', warn)
+    }
+  }, [])
+
+  function clearTimer() {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
+  }
+
+  function flush(): Promise<boolean> {
+    clearTimer()
+    if (inFlight.current) return inFlight.current
+    if (!Object.keys(dirty.current).length) return Promise.resolve(true)
+    async function run() {
+      while (Object.keys(dirty.current).length) {
+        const card = cardRef.current
+        if (!mounted.current || !card.media) return false
+        const changes = dirty.current
+        dirty.current = {}
+        setSaveState('saving')
+        setSaveError('')
+        try {
+          const saved = await onSave(card.media, draftRef.current, changes, card.id)
+          if (!mounted.current) return false
+          card.id = saved.id
+          setEntryId(saved.id)
+          const next = {
+            status: statusForMedia(saved.media.type, saved.status),
+            rating: saved.rating,
+            watched_date: saved.watched_date,
+            review: saved.review,
+            ...dirty.current,
+          }
+          draftRef.current = next
+          setFields(next)
+        } catch (err: unknown) {
+          // Keep newer edits if a request fails, and retry only pending fields.
+          dirty.current = { ...changes, ...dirty.current }
+          if (mounted.current) {
+            setSaveState('error')
+            setSaveError(err instanceof Error ? err.message :
+              (typeof err === 'object' && err && 'message' in err ? String(err.message) : 'Попробуй ещё раз.'))
+          }
+          return false
+        }
+      }
+      if (mounted.current) setSaveState('saved')
+      return true
+    }
+    const promise = run().finally(() => { inFlight.current = null })
+    inFlight.current = promise
+    return promise
+  }
+
+  function commit(patch: EntryChanges, delay = 0) {
+    if (busy || closingRef.current || !cardRef.current.media) return
+    if (!cardRef.current.started) {
+      // Merely opening a movie is not adding it to the collection.
+      if (patch.status === undefined) {
+        patch = { ...patch, status: 'watched', watched_date: today() }
+      }
+      cardRef.current.started = true
+      setStarted(true)
+    }
+    const next = { ...draftRef.current, ...patch }
+    draftRef.current = next
+    setFields(next)
+    dirty.current = { ...dirty.current, ...patch }
+    setSaveState('pending')
+    setSaveError('')
+    clearTimer()
+    if (delay > 0) timer.current = setTimeout(() => { void flush() }, delay)
+    else void flush()
+  }
+
+  async function finishEdits(action: () => void) {
+    if (closingRef.current) return
+    closingRef.current = true
+    setClosing(true)
+    try {
+      if (await flush()) action()
+    } finally {
+      closingRef.current = false
+      if (mounted.current) setClosing(false)
+    }
+  }
+
+  function requestClose() {
+    if (busy && cardRef.current.media) return
+    return finishEdits(onClose)
+  }
+
+  function chooseAnother() {
+    void finishEdits(() => {
+      cardRef.current = { media: null, started: false }
+      setMedia(null)
+      setStarted(false)
+      setEntryId(undefined)
+      setSaveState('idle')
+      setSaveError('')
+      setError('')
+      setConfirmDelete(false)
+    })
+  }
 
   // Открываем готовую подборку из базы, даже до ввода названия.
   useEffect(() => {
@@ -1066,22 +1201,22 @@ export function EntryEditor({
     const match = existing.find(e => e.media.id === m.id || e.media.catalog_key === m.catalog_key)
     const selectedMedia = authenticated ? m : match?.media ?? m
     setMedia(selectedMedia)
-    if (match) {
-      setFields({
-        status: statusForMedia(selectedMedia.type, match.status),
-        rating: match.rating,
-        watched_date: match.watched_date,
-        review: match.review,
-      })
-    } else {
-      const status = statusForMedia(selectedMedia.type, defaultStatus)
-      setFields({
-        status,
-        rating: null,
-        watched_date: status === 'watched' ? today() : null,
-        review: '',
-      })
+    const status = statusForMedia(selectedMedia.type, match?.status ?? defaultStatus)
+    const next: EntryFields = {
+      status,
+      rating: match?.rating ?? null,
+      watched_date: match ? match.watched_date : (status === 'watched' ? today() : null),
+      review: match?.review ?? '',
     }
+    cardRef.current = { media: selectedMedia, id: match?.id, started: Boolean(match) }
+    draftRef.current = next
+    setFields(next)
+    setEntryId(match?.id)
+    setStarted(Boolean(match))
+    setSaveState('idle')
+    setSaveError('')
+    setError('')
+    setConfirmDelete(false)
     setManual(false)
   }
 
@@ -1127,40 +1262,22 @@ export function EntryEditor({
     })
   }
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    if (!media || busy) return
+  async function del() {
+    if (!cardRef.current.id || !onDelete || busy || closingRef.current) return
     setBusy(true)
     setError('')
     try {
-      const status = statusForMedia(media.type, fields.status)
-      await onSave(media, {
-        ...fields,
-        status,
-        watched_date: status === 'watched' ? fields.watched_date : null,
-      })
+      if (!await flush()) return
+      await onDelete(cardRef.current.id)
       onClose()
-    } catch (err: any) {
-      setError(err.message || 'Ошибка сохранения')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Не удалось удалить запись.')
     } finally {
-      setBusy(false)
-    }
-  }
-
-  async function del() {
-    if (!initial || !onDelete || busy) return
-    setBusy(true)
-    try {
-      await onDelete(initial.id)
-      onClose()
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   return (
-    <Modal title={initial ? 'Редактировать' : 'Добавить в медиатеку'} onClose={onClose} wide mediaDetails={Boolean(media)}>
+    <Modal title={entryId ? 'Редактировать' : 'Добавить в коллекцию'} onClose={requestClose} wide mediaDetails={Boolean(media)}>
       {!media && !manual && (
         <>
           <form className="search-row" onSubmit={search}>
@@ -1192,8 +1309,8 @@ export function EntryEditor({
                     {m.year || '—'} · {m.type === 'movie' ? 'Фильм' : 'Сериал'}
                     {m.genres.length > 0 ? ' · ' + m.genres.slice(0, 2).join(', ') : ''}
                   </p>
-                  {existing.some(e => e.media.catalog_key === m.catalog_key) &&
-                    <span className="success small">В медиатеке</span>}
+                  {existing.filter(e => e.media.catalog_key === m.catalog_key).slice(0, 1).map(e =>
+                    <span className="success small" key={e.id}>{statusLabels[statusForMedia(e.media.type, e.status)]}</span>)}
                 </div>
                 <ChevronRight size={18} />
               </button>
@@ -1284,15 +1401,15 @@ export function EntryEditor({
         </form>
       )}
       {media && (
-        <form className="form-grid" onSubmit={save}>
+        <div className="form-grid">
           <MediaHero media={media} actions={<>
             <MediaShareButton media={media} />
             {!initial && (
               <button
                 type="button"
                 className="icon-button"
-                onClick={() => setMedia(null)}
-                disabled={busy}
+                onClick={chooseAnother}
+                disabled={busy || closing}
                 aria-label="Выбрать другое"
               >
                 <X size={18} />
@@ -1302,16 +1419,18 @@ export function EntryEditor({
             <label>
               Статус
               <select
-                value={fields.status}
+                value={started ? fields.status : ''}
+                disabled={busy || closing}
                 onChange={(e) => {
+                  if (!e.target.value) return
                   const status = statusForMedia(media.type, e.target.value as Status)
-                  setFields((f) => ({
-                    ...f,
+                  commit({
                     status,
-                    watched_date: status === 'watched' ? f.watched_date || today() : null,
-                  }))
+                    watched_date: status === 'watched' ? draftRef.current.watched_date || today() : null,
+                  })
                 }}
               >
+                {!started && <option value="" disabled>Не добавлено</option>}
                 {Object.entries(statusLabels)
                   .filter(([v]) => media.type === 'tv' || v !== 'watching')
                   .map(([v, l]) => (
@@ -1332,7 +1451,8 @@ export function EntryEditor({
                     type="button"
                     key={n}
                     className={(fields.rating ?? 0) >= n ? 'rated' : ''}
-                    onClick={() => setFields((f) => ({ ...f, rating: n }))}
+                    disabled={busy || closing}
+                    onClick={() => commit({ rating: n })}
                   >
                     {n}
                   </button>
@@ -1345,57 +1465,73 @@ export function EntryEditor({
                   min="1"
                   max="10"
                   step=".1"
+                  disabled={busy || closing}
                   value={Math.max(1, fields.rating ?? 1)}
-                  onChange={(e) => setFields((f) => ({ ...f, rating: Number(e.target.value) }))}
+                  onChange={(e) => commit({ rating: Number(e.target.value) }, 350)}
+                  onPointerUp={() => { void flush() }}
+                  onKeyUp={() => { void flush() }}
+                  onBlur={() => { void flush() }}
                 />
                 <button
                   className="text-button"
                   type="button"
-                  onClick={() => setFields((f) => ({ ...f, rating: null }))}
+                  disabled={!started || fields.rating === null || busy || closing}
+                  onClick={() => commit({ rating: null })}
                 >
                   Убрать оценку
                 </button>
               </div>
             </label>
+            <div className={'entry-autosave' + (saveState === 'error' ? ' entry-autosave-error' : '')} role="status">
+              {saveState === 'pending' || saveState === 'saving' ? 'Сохранение…' :
+                saveState === 'saved' ? <><Check size={14} /> Сохранено</> :
+                saveState === 'error' ? <>
+                  <span>Не удалось сохранить. {saveError}</span>
+                  <button type="button" className="text-button" disabled={busy || closing} onClick={() => { void flush() }}>Повторить</button>
+                  <button type="button" className="text-button" disabled={busy || closing} onClick={() => {
+                    clearTimer()
+                    dirty.current = {}
+                    onClose()
+                  }}>Закрыть без несохранённых изменений</button>
+                </> : started ? 'Сохраняется автоматически' : 'Выбери статус или поставь оценку.'}
+            </div>
           </MediaHero>
           <MediaExtras key={media.catalog_key} media={media} enabled={authenticated} />
-          {fields.status === 'watched' && (
+          {started && fields.status === 'watched' && (
             <label>
               Дата просмотра
               <input
                 type="date"
                 value={fields.watched_date ?? ''}
-                onChange={(e) => setFields((f) => ({ ...f, watched_date: e.target.value || null }))}
+                disabled={busy || closing}
+                onChange={(e) => commit({ watched_date: e.target.value || null })}
               />
             </label>
           )}
-          <label>
+          {started && <label>
             Личное мнение (только для тебя)
             <textarea
               rows={3}
               maxLength={3000}
               placeholder="Что понравилось? Что запомнилось?"
               value={fields.review}
-              onChange={(e) => setFields((f) => ({ ...f, review: e.target.value }))}
+              disabled={busy || closing}
+              onChange={(e) => commit({ review: e.target.value }, 600)}
+              onBlur={() => { void flush() }}
             />
-          </label>
-          <div className="modal-actions">
-            {initial && onDelete && (
-              <button
-                className="danger"
-                type="button"
-                onClick={() => (confirmDelete ? del() : setConfirmDelete(true))}
-                disabled={busy}
-              >
-                <Trash2 size={16} />
-                {confirmDelete ? 'Подтвердить удаление' : 'Удалить'}
-              </button>
-            )}
-            <button className="primary" disabled={busy}>
-              {busy ? 'Сохранение…' : 'Сохранить'}
+          </label>}
+          {entryId && onDelete && <div className="modal-actions entry-editor-actions">
+            <button
+              className="danger"
+              type="button"
+              onClick={() => (confirmDelete ? del() : setConfirmDelete(true))}
+              disabled={busy || closing}
+            >
+              <Trash2 size={16} />
+              {confirmDelete ? 'Подтвердить удаление' : 'Удалить'}
             </button>
-          </div>
-        </form>
+          </div>}
+        </div>
       )}
       {error && (
         <p className="error" role="alert">
@@ -1534,11 +1670,11 @@ export function Compare({
   onSelect: (p: Profile) => void
 }) {
   const common = entries
-    .filter((e) => e.rating !== null)
+    .filter(e => e.status === 'watched' && e.rating !== null)
     .map((e) => ({
       mine: e,
       other: otherEntries.find(
-        (o) => o.media.catalog_key === e.media.catalog_key && o.rating !== null
+        (o) => o.status === 'watched' && o.media.catalog_key === e.media.catalog_key && o.rating !== null
       ),
     }))
     .filter((p): p is { mine: Entry; other: Entry } => Boolean(p.other))
