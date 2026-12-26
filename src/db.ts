@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AvatarChange, Entry, EntryFields, Media, MediaExtrasData, Profile, TopMove, TopPlacement, TonightRequest, TonightCandidate } from './types'
+import type { AvatarChange, Entry, EntryFields, EntryChanges, Media, MediaExtrasData, Profile, TopMove, TopPlacement, TonightRequest, TonightCandidate } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -66,12 +66,43 @@ async function ensureCatalogMedia(media: Media): Promise<Media> {
   return catalog as Media
 }
 
-export async function saveEntry(userId: string, media: Media, fields: EntryFields): Promise<Entry> {
+// Autosave only the fields changed by the editor. Existing records do not
+// require another catalog lookup, and unrelated fields/favorites are never sent.
+export async function saveEntry(
+  userId: string, media: Media, fields: EntryFields,
+  changes: EntryChanges = fields, existingId?: string,
+): Promise<Entry> {
   if (!supabase) throw new Error('Подключите Supabase')
+  const updatedAt = new Date().toISOString()
+  const payload = {
+    ...('status' in changes ? { status: changes.status } : {}),
+    ...('rating' in changes ? { rating: changes.rating } : {}),
+    ...('watched_date' in changes ? { watched_date: changes.watched_date } : {}),
+    ...('review' in changes ? { review: changes.review } : {}),
+    updated_at: updatedAt,
+  }
+  if (existingId) {
+    const { data, error } = await supabase.from('entries')
+      .update(payload).eq('id', existingId).eq('user_id', userId)
+      .select(entrySelect).single()
+    if (error) throw error
+    return data as unknown as Entry
+  }
+
   const catalog = await ensureCatalogMedia(media)
+  // On a concurrent insert (e.g. from another device or the chat), preserve
+  // the other device's rating/note/date/favorite except for explicit edits.
+  const { data: created, error: insertError } = await supabase.from('entries')
+    .upsert({
+      user_id: userId, media_id: catalog.id, updated_at: updatedAt,
+      status: fields.status, rating: fields.rating, watched_date: fields.watched_date, review: fields.review,
+    }, { onConflict: 'user_id,media_id', ignoreDuplicates: true })
+    .select(entrySelect).maybeSingle()
+  if (insertError) throw insertError
+  if (created) return created as unknown as Entry
+
   const { data, error } = await supabase.from('entries')
-    .upsert({ ...fields, user_id: userId, media_id: catalog.id, updated_at: new Date().toISOString() },
-      { onConflict: 'user_id,media_id' })
+    .update(payload).eq('user_id', userId).eq('media_id', catalog.id)
     .select(entrySelect).single()
   if (error) throw error
   return data as unknown as Entry
