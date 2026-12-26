@@ -31,6 +31,9 @@ type TmdbItem = {
   id: number
   media_type?: string
   adult?: boolean
+  vote_count?: number
+  vote_average?: number
+  original_title?: string
   title?: string
   name?: string
   release_date?: string
@@ -303,18 +306,45 @@ Deno.serve(async req => {
       return json({ details: mapDetails(item, type) })
     }
 
-    if (body.action === 'tonight') {
-      // Only a bounded set of movie seeds is accepted; each TMDB request consumes
-      // the same per-account quota as search/details. No catalog rows are inserted.
+    if (body.action === 'tonight' || body.action === 'tonight-personalized') {
+      // Old clients can still use the same endpoint, but all recommendations now
+      // observe the strict vote-count and rating filters.
+      const legacy = body.action === 'tonight'
       const keys = body.keys
-      if (!Array.isArray(keys) || keys.length < 1 || keys.length > 5 ||
-          keys.some(key => typeof key !== 'string' || !key || key.length > 512)) {
-        return json({ error: 'Неверный список фильмов' }, 400)
+      const movieGenres = new Set([28,12,16,35,80,99,18,10751,14,36,27,10402,9648,10749,878,53,10752,37])
+      function validGenres(value: unknown, max: number): value is number[] {
+        return Array.isArray(value) && value.length <= max &&
+          value.every(id => typeof id === 'number' && movieGenres.has(id))
       }
-      // Even alias-only or unknown seed requests consume one quota unit.
+      const preferred: unknown = legacy ? [] : body.preferred
+      const adjacent: unknown = legacy ? [] : body.adjacent
+      const avoid: unknown = legacy ? [] : body.avoid
+      const decade: unknown = legacy ? null : body.decade
+      const rotation: unknown = legacy ? 0 : body.rotation
+      const currentYear = new Date().getUTCFullYear()
+      if (!Array.isArray(keys) || keys.length > (legacy ? 5 : 2) ||
+          keys.some(key => typeof key !== 'string' || !key || key.length > 512) ||
+          !validGenres(preferred, 4) || !validGenres(adjacent, 3) || !validGenres(avoid, 4) ||
+          !(decade === null || (typeof decade === 'number' && Number.isInteger(decade) &&
+            decade >= 1900 && decade <= currentYear && decade % 10 === 0)) ||
+          typeof rotation !== 'number' || !Number.isInteger(rotation) || rotation < 0 || rotation > 23) {
+        return json({ error: 'Неверные параметры рекомендаций' }, 400)
+      }
       const firstQuota = await db.rpc('consume_catalog_request', { p_user: authData.user.id })
       if (firstQuota.error) throw new Error('Не удалось проверить лимит запросов')
       if (!firstQuota.data) return json({ error: 'Слишком много запросов. Подождите минуту.' }, 429)
+      let usedQuota = 0
+      let exhausted = false
+      async function reserve() {
+        if (exhausted || usedQuota >= 10) return false
+        if (usedQuota > 0) {
+          const { data: allowed, error } = await db.rpc('consume_catalog_request', { p_user: authData.user!.id })
+          if (error) throw new Error('Не удалось проверить лимит запросов')
+          if (!allowed) { exhausted = true; return false }
+        }
+        usedQuota++
+        return true
+      }
       const pattern = /^tmdb:movie:([1-9][0-9]{0,11})$/
       const ids = new Set<string>()
       for (const key of new Set<string>(keys)) {
@@ -331,52 +361,126 @@ Deno.serve(async req => {
           }
         }
         if (match) ids.add(match[1])
+        if (ids.size >= 2) break
       }
-      if (!ids.size) return json({ items: [] })
-      // Reserve quota before launching upstream requests; on a partially
-      // exhausted quota, return the available subset rather than retrying.
-      const permitted: string[] = []
-      for (const id of ids) {
-        if (!permitted.length) { permitted.push(id); continue }
-        const { data: allowed, error } = await db.rpc('consume_catalog_request', { p_user: authData.user.id })
-        if (error) throw new Error('Не удалось проверить лимит запросов')
-        if (!allowed) break
-        permitted.push(id)
+
+      type Source = 'preferred' | 'adjacent' | 'explore' | 'era' | 'related' | 'crew' | 'cast'
+      type Candidate = Card & {
+        vote_count: number; vote_average: number; original_title: string; sources: Source[]; credit_name?: string
       }
+      const cards = new Map<string, Candidate>()
       const now = new Date().toISOString().slice(0, 10)
-      const fetched = await Promise.allSettled(permitted.map(async id => {
-        const item = await tmdb<TmdbItem>('movie/' + id, { append_to_response: 'recommendations,similar' })
-        if (item.adult || item.id !== Number(id)) return []
-        const cards = new Map<string, Card>()
-        for (const related of [...(item.recommendations?.results ?? []), ...(item.similar?.results ?? [])]) {
-          if (ids.has(String(related.id)) || (related.media_type && related.media_type !== 'movie') ||
-              !related.release_date || related.release_date > now) continue
-          const card = mapCard(related, 'movie')
-          if (!card || !card.poster || cards.has(card.catalog_key)) continue
-          cards.set(card.catalog_key, { ...card, overview: card.overview.slice(0, 1500) })
-          if (cards.size >= 24) break
-        }
-        return [...cards.values()]
-      }))
-      const lists = fetched.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-      if (!lists.length) throw new Error('Ошибка каталога. Попробуйте позже.')
-      // Round-robin across seed movies: suggestions from a single franchise
-      // should not monopolize the session. The client filters the entire library.
-      const cards = new Map<string, Card>()
-      for (let i = 0; i < 24; i++) {
-        for (const list of lists) {
-          const card = list[i]
-          if (card && !cards.has(card.catalog_key)) cards.set(card.catalog_key, card)
+      function collect(items: TmdbItem[], source: Source, creditName?: string) {
+        // Discovery filters are applied by TMDB AND checked independently on
+        // every returned record, including the similar/recommendation lists.
+        let accepted = 0
+        for (const item of items) {
+          if (ids.has(String(item.id)) || (item.media_type && item.media_type !== 'movie') ||
+              !item.release_date || !/^\d{4}-\d{2}-\d{2}$/.test(item.release_date) || item.release_date > now ||
+              !Number.isInteger(item.vote_count) || item.vote_count! <= 200 ||
+              !Number.isFinite(item.vote_average) || item.vote_average! < 6.5 || item.vote_average! > 10) continue
+          const card = mapCard(item, 'movie')
+          if (!card || !card.poster || !card.overview.trim()) continue
+          const existing = cards.get(card.catalog_key)
+          if (existing) {
+            if (!existing.sources.includes(source)) existing.sources.push(source)
+            if (creditName && (!existing.credit_name || source === 'crew')) existing.credit_name = creditName.slice(0, 160)
+          } else {
+            cards.set(card.catalog_key, { ...card, overview: card.overview.slice(0, 1500),
+              original_title: (item.original_title || card.title).slice(0, 200),
+              vote_count: item.vote_count!, vote_average: item.vote_average!, sources: [source],
+              ...(creditName ? { credit_name: creditName.slice(0, 160) } : {}) })
+          }
+          if (++accepted >= 24) break
         }
       }
+      const round = 1 + rotation % 4
+      const secondaryPage = 1 + Math.floor(rotation / 4) % 4
+      const jobs: (() => Promise<void>)[] = []
+      const directors: TmdbPerson[] = []
+      const actors: TmdbPerson[] = []
+      const seedCredits = new Map<string, TmdbCredits>()
+      function discovery(source: Source, filters: Record<string, string>, creditName?: string) {
+        return async () => {
+          const data = await tmdb<{ results: TmdbItem[] }>('discover/movie', {
+            include_adult: 'false', include_video: 'false', 'vote_count.gte': '201', 'vote_average.gte': '6.5',
+            'primary_release_date.lte': now, sort_by: 'vote_average.desc', page: String(round), ...filters,
+          })
+          collect(data.results ?? [], source, creditName)
+        }
+      }
+      // Independent, varied candidate pools. Prefer genre-specific pages over
+      // simply copying TMDB's recommendation list from a few chosen titles.
+      const top = [...new Set(preferred)]
+      const side = [...new Set(adjacent)].filter(id => !top.includes(id))
+      const avoidFilter: Record<string, string> = avoid.length ? { without_genres: [...new Set(avoid)].join(',') } : {}
+      for (const genre of top.slice(0, 2)) {
+        jobs.push(discovery('preferred', { with_genres: String(genre), page: String(round) }))
+      }
+      if (top.length) jobs.push(discovery('preferred', {
+        with_genres: top.join('|'), sort_by: 'popularity.desc', page: String(secondaryPage),
+      }))
+      if (side.length) jobs.push(discovery('adjacent', {
+        ...avoidFilter, with_genres: side.join('|'), page: String(secondaryPage),
+      }))
+      jobs.push(discovery('explore', { ...avoidFilter, page: String(secondaryPage), sort_by: 'vote_average.desc' }))
+      if (decade !== null && top.length) jobs.push(discovery('era', {
+        with_genres: top.join('|'), 'primary_release_date.gte': decade + '-01-01',
+        'primary_release_date.lte': Math.min(currentYear, decade + 9) === currentYear ? now : (decade + 9) + '-12-31',
+      }))
+      for (const id of ids) {
+        jobs.push(async () => {
+          const item = await tmdb<TmdbItem>('movie/' + id, { append_to_response: 'recommendations,similar,credits' })
+          if (item.adult || item.id !== Number(id)) return
+          collect([...(item.recommendations?.results ?? []), ...(item.similar?.results ?? [])], 'related')
+          if (item.credits) seedCredits.set(id, item.credits)
+        })
+      }
+      async function runJobs(tasks: (() => Promise<void>)[]) {
+        // Reserve serially to keep the quota deterministic, then fetch concurrently.
+        const permitted: (() => Promise<void>)[] = []
+        for (const task of tasks) {
+          if (!await reserve()) break
+          permitted.push(task)
+        }
+        return await Promise.allSettled(permitted.map(task => task()))
+      }
+      const results = await runJobs(jobs)
+      if (!results.some(result => result.status === 'fulfilled')) throw new Error('Ошибка каталога. Попробуйте позже.')
+      // Get one director and one leading actor from liked seeds. Discover's crew
+      // filter matches a person in any crew role, so don't assert they directed
+      // a returned movie. No separate lookups for all watched/candidate films.
+      for (const id of ids) {
+        const credits = seedCredits.get(id)
+        directors.push(...(credits?.crew ?? []).filter(person => person.job === 'Director'))
+        actors.push(...(credits?.cast ?? []).slice().sort((a,b) => (a.order ?? 999) - (b.order ?? 999)).slice(0, 3))
+      }
+      const validPerson = (p: TmdbPerson) => Number.isSafeInteger(p.id) && p.id! > 0 && !!p.name?.trim()
+      const director = directors.find(validPerson)
+      const uniqueActors = [...new Map(actors.filter(validPerson).map(person => [person.id, person])).values()]
+      const actor = uniqueActors.length ? uniqueActors[rotation % uniqueActors.length] : undefined
+      const additional: (() => Promise<void>)[] = []
+      const genreFilter: Record<string, string> = top.length ? { with_genres: top.join('|') } : {}
+      if (director) additional.push(discovery('crew', {
+        ...genreFilter, with_crew: String(director.id), page: '1',
+      }, director.name))
+      if (actor) additional.push(discovery('cast', {
+        ...genreFilter, with_cast: String(actor.id), page: '1',
+      }, actor.name))
+      await runJobs(additional)
+
       if (!cards.size) return json({ items: [] })
+      // Resolve canonical aliases in bounded batches to avoid URL length limits.
+      // No DB writes occur; metadata is transient and the member's library is
+      // filtered on their own client using both canonical ID and TMDB key.
       const candidates = [...cards.values()]
-      const { data: aliases, error } = await db.from('catalog_aliases')
-        .select('alias_key, media_id').in('alias_key', candidates.map(card => card.catalog_key))
-      if (error) throw new Error('Не удалось сопоставить каталог')
-      const canonical = new Map<string, string>((aliases ?? []).map(row => [row.alias_key, row.media_id]))
-      // Preserve the TMDB key for links, but return the canonical UUID for
-      // deduplication against older Kinopoisk/imported cards.
+      const canonical = new Map<string, string>()
+      for (let i = 0; i < candidates.length; i += 50) {
+        const { data: aliases, error } = await db.from('catalog_aliases')
+          .select('alias_key, media_id').in('alias_key', candidates.slice(i, i + 50).map(card => card.catalog_key))
+        if (error) throw new Error('Не удалось сопоставить каталог')
+        for (const row of aliases ?? []) canonical.set(row.alias_key, row.media_id)
+      }
       return json({ items: candidates.map(card => ({
         ...card, id: canonical.get(card.catalog_key) ?? card.catalog_key,
       })) })
