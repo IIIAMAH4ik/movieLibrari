@@ -3340,3 +3340,24 @@ footer span {
 }
 .watch-winner-overview { max-width: 500px; line-height: 1.55; text-align: left; color: var(--text-soft); }
 .watch-result-actions a.primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
+
+/* Quiet confirmation beside the card's autosaved controls. */
+.entry-autosave {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.entry-autosave-error {
+  color: var(--danger);
+}
+.entry-autosave-error > span {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.entry-editor-actions { justify-content: flex-start; }
